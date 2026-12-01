@@ -133,6 +133,11 @@ namespace CrosswalkRun
             IKillable killable = playerObj.GetComponent<IKillable>() ?? playerObj.GetComponentInParent<IKillable>();
             if (killable != null && killable.IsDead) return;
 
+            if (playerObj.transform.position.y < -10f)
+            {
+                killable?.Kill("Fell below road");
+                return;
+            }
             Vector3 vp = cam.WorldToViewportPoint(playerObj.transform.position);
 
             // vp.z <= 0 : 카메라 뒤쪽으로 완전히 넘어감

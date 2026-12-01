@@ -31,6 +31,8 @@ namespace BlockFall
         private bool loadingResults;
         readonly NetworkVariable<double> begins = new NetworkVariable<double>(-1);
         readonly NetworkVariable<bool> ended = new NetworkVariable<bool>();
+        readonly NetworkVariable<bool> entryAborted = new NetworkVariable<bool>();
+        bool recoveringEntry;
         readonly HashSet<ulong> ready = new HashSet<ulong>();
         readonly List<ulong> alive = new List<ulong>();
         readonly Dictionary<ulong, int> ranks = new Dictionary<ulong, int>();
@@ -43,6 +45,7 @@ namespace BlockFall
         bool spawned, sentReady, unlocked;
         public bool HasRoundStarted => unlocked;
         public bool HasRoundEnded => IsSpawned && ended.Value;
+        public bool EntryAborted => IsSpawned && entryAborted.Value;
         public float CountdownRemaining => !IsSpawned||begins.Value<0?0:Mathf.Max(0,(float)(begins.Value-NetworkManager.ServerTime.Time));
         int playersAtStart;
         float deadline;
@@ -54,16 +57,20 @@ namespace BlockFall
             cells = new Transform[tiles.childCount];
             cellAreas = new BlockFallCellArea[cells.Length];
             for (int i=0;i<cells.Length;i++){cells[i]=tiles.GetChild(i);cellAreas[i]=cells[i].GetComponent<BlockFallCellArea>();}
-            deadline = Time.realtimeSinceStartup + 30;
+            deadline = Time.realtimeSinceStartup + NetworkManager.NetworkConfig.LoadSceneTimeOut + 45;
             if(IsServer) NetworkManager.SceneManager.OnLoadEventCompleted += Loaded;
         }
         void Loaded(string name, LoadSceneMode mode, List<ulong> complete, List<ulong> timeout)
         {
             if(name!=gameObject.scene.name || spawned) return;
-            if(timeout.Count>0 || starts.Length<NetworkManager.ConnectedClientsIds.Count || cells.Length==0) { result="Entry failed"; return; }
+            var participants=PartyGameRotation.ParticipantsFor(NetworkManager);
+            if(!PartyGameRotation.ExcludeUnloadedClients(NetworkManager,complete)) { RecoverEntry(); return; }
+            participants=PartyGameRotation.ParticipantsFor(NetworkManager);
+            if(starts==null || starts.Length<participants.Length || cells.Length==0 || characters==null || characters.Length==0 || participants.Length==0) { RecoverEntry(); return; }
+            deadline=Time.realtimeSinceStartup+45;
             spawned=true;
             int i=0;
-            foreach(ulong id in NetworkManager.ConnectedClientsIds)
+            foreach(ulong id in participants)
             {
                 var old=NetworkManager.SpawnManager.GetPlayerNetworkObject(id);
                 if(old!=null) old.Despawn(true);
@@ -82,13 +89,26 @@ namespace BlockFall
                 Controls(local.gameObject,false); sentReady=true; ReadyServerRpc();
             }
             double now=NetworkManager.ServerTime.Time;
-            if(IsServer && spawned && begins.Value<0 && ready.Count>=alive.Count) { playersAtStart=alive.Count; begins.Value=now+GameStartPresentation.ScheduledStartDelay; nextWave=begins.Value+2; }
-            if(begins.Value<0) { if(Time.realtimeSinceStartup>deadline) result="Waiting timed out. Return to lobby."; return; }
+            if(IsServer){
+                for(int i=alive.Count-1;i>=0;i--) if(!NetworkManager.ConnectedClients.ContainsKey(alive[i])) {
+                    if(begins.Value>=0)ranks[alive[i]]=alive.Count;
+                    ready.Remove(alive[i]);playerColliders.Remove(alive[i]);alive.RemoveAt(i);
+                }
+            }
+            if(IsServer && spawned && !recoveringEntry && begins.Value<0 && alive.Count>0 && alive.All(id=>ready.Contains(id))) { playersAtStart=alive.Count; begins.Value=now+GameStartPresentation.ScheduledStartDelay; nextWave=begins.Value+2; }
+            if(begins.Value<0) {
+                if(IsServer && !recoveringEntry && Time.realtimeSinceStartup>deadline) {
+                    foreach(ulong id in alive.ToArray())if(!ready.Contains(id)&&id!=Unity.Netcode.NetworkManager.ServerClientId){
+                        NetworkManager.DisconnectClient(id,"블록폴 준비 시간이 초과되었습니다.");alive.Remove(id);playerColliders.Remove(id);
+                    }
+                    if(!spawned || alive.Count==0 || !ready.Contains(Unity.Netcode.NetworkManager.ServerClientId))RecoverEntry();
+                }
+                return;
+            }
             if(!unlocked && now>=begins.Value && !ended.Value)
             { unlocked=true; if(local!=null) Controls(local.gameObject,true); }
             if(IsServer && !ended.Value && now>=begins.Value)
             {
-                for(int i=alive.Count-1;i>=0;i--) if(!NetworkManager.ConnectedClients.ContainsKey(alive[i])) { ranks[alive[i]]=alive.Count; alive.RemoveAt(i); }
                 if(now>=begins.Value+duration || RoundHasWinner) Finish();
                 else if(now>=nextWave && now+warningTime+fallTime+.65 < begins.Value+duration)
                 {
@@ -170,7 +190,21 @@ namespace BlockFall
                 if(RoundHasWinner)Finish();
             }
         }
-        [ServerRpc(RequireOwnership=false)] void ReadyServerRpc(ServerRpcParams p=default) { ready.Add(p.Receive.SenderClientId); }
+        [ServerRpc(RequireOwnership=false)] void ReadyServerRpc(ServerRpcParams p=default) { if(alive.Contains(p.Receive.SenderClientId))ready.Add(p.Receive.SenderClientId); }
+        void RecoverEntry(){
+            if(!IsServer||recoveringEntry)return;
+            recoveringEntry=true;entryAborted.Value=true;result="준비 시간이 초과되어 대기실로 돌아갑니다.";
+            PartyGameRotation.CancelPending();StartCoroutine(ReturnAfterEntryFailure());
+        }
+        IEnumerator ReturnAfterEntryFailure(){
+            while(IsSpawned&&IsServer){
+                bool done=false,started=false;
+                PartyTicketTravel.LoadAfterCover(NetworkManager,"Character",success=>{started=success;done=true;});
+                yield return new WaitUntil(()=>done);
+                if(started)yield break;
+                yield return new WaitForSecondsRealtime(5);
+            }
+        }
         [ClientRpc]
         public void CorrectBoundaryClientRpc(ulong owner, Vector3 position){
             var player=NetworkManager.LocalClient != null ? NetworkManager.LocalClient.PlayerObject : null;

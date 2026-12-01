@@ -45,7 +45,7 @@ public sealed class CharacterCabinLobby : MonoBehaviour {
   readyButton.gameObject.SetActive(showReadyButton&&online&&!host);
   startButton.interactable=!leaving&&host&&round.CanStart;
   readyButton.interactable=!leaving&&online&&roster!=null&&n.LocalClient!=null&&n.LocalClient.PlayerObject!=null;
-  if(leaveButton!=null)leaveButton.interactable=!leaving&&online&&!round.IsLoading;
+  if(leaveButton!=null)leaveButton.interactable=!leaving&&(LobbyRelayManager.Current!=null&&LobbyRelayManager.Current.CanCancel||online&&!round.IsLoading);
   if(gameSelection.activeSelf&&(!host||!round.CanStart))gameSelection.SetActive(false);
  }
  void Refresh(){
@@ -73,6 +73,7 @@ public sealed class CharacterCabinLobby : MonoBehaviour {
   readyButton.GetComponent<Image>().color=localReady?new Color(.88f,.025f,.17f):new Color(.68f,.72f,.77f);
   readyLabel.color=localReady?Color.white:new Color(.16f,.20f,.25f);
   hint.text=!online?"방에 참가하면 기내에서 함께 기다릴 수 있습니다.":n.IsServer?!CharacterRoundRestart.HasEnoughPlayers(count)?"2명 이상 탑승하면 게임을 시작할 수 있습니다.":all?"게임 시작을 누르면 무작위 게임으로 출발합니다.":"참가자들의 준비와 캐릭터 로딩을 기다리는 중입니다.":localReady?"준비 완료! 다음 게임을 기다리며 자유롭게 움직이세요.":"이동 WASD · 점프 Space · 준비하기를 눌러 탑승을 완료하세요.";
+  if(LobbyRelayManager.Current!=null&&LobbyRelayManager.Current.IsRecovering)hint.text=LobbyRelayManager.Current.LastStatus;
   if(online){players.Clear();foreach(var p in n.SpawnManager.SpawnedObjectsList)if(p.IsPlayerObject)players[p.OwnerClientId]=p;}
  }
  void LateUpdate(){
@@ -106,7 +107,8 @@ public sealed class CharacterCabinLobby : MonoBehaviour {
  public void LeaveRoom(){
   if(leaving)return;
   var manager=FindObjectOfType<LobbyRelayManager>();
-  if(manager==null||manager.IsBusy)return;
+  if(manager==null)return;
+  if(manager.IsBusy){manager.CancelConnection();return;}
   leaving=true;manager.LeaveRoom();
  }
  public void CloseGames(){gameSelection.SetActive(false);}

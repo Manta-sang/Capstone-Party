@@ -13,6 +13,7 @@ public sealed class FinalRanking : MonoBehaviour
     public TMP_Text winnerText, rankingText, returnText;
     public TMP_Text[] scoreRows;
     public TMP_Text[] scoreValues;
+
     [Min(1)] public float celebrationSeconds = 15;
     public string returnScene = "Character";
     public Vector2 walkableX = new Vector2(-8.5f, 7.2f), walkableZ = new Vector2(-3, 5.5f);
@@ -33,7 +34,7 @@ public sealed class FinalRanking : MonoBehaviour
     void Loaded(string scene, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut)
     {
         if (scene != gameObject.scene.name || !network.IsServer) return;
-        foreach (var id in network.ConnectedClientsIds) if (!completed.Contains(id)) return;
+        if (!PartyGameRotation.ExcludeUnloadedClients(network, completed)) return;
         RefreshScores();
         int slot = 0;
         foreach (var entry in scores)
@@ -57,9 +58,9 @@ public sealed class FinalRanking : MonoBehaviour
     {
         if (!bound || ranking != RankingManager.Instance)
         {
-            if (ranking != null) ranking.ScoreList.OnListChanged -= ScoreChanged;
+            if (ranking != null) { ranking.ScoreList.OnListChanged -= ScoreChanged; ranking.RoundScoreList.OnListChanged -= ScoreChanged; }
             ranking = RankingManager.Instance; bound=ranking!=null;
-            if (ranking != null) { ranking.ScoreList.OnListChanged += ScoreChanged; RefreshScores(); }
+            if (ranking != null) { ranking.ScoreList.OnListChanged += ScoreChanged; ranking.RoundScoreList.OnListChanged += ScoreChanged; RefreshScores(); }
         }
         if (Time.unscaledTime >= nextBind) { nextBind = Time.unscaledTime + .2f; BindPlayers(); }
         double returnAt = PartyRoster.Current != null ? PartyRoster.Current.FinalReturnAt.Value : -1;
@@ -75,7 +76,7 @@ public sealed class FinalRanking : MonoBehaviour
         leaving = true;
         if (network.SceneManager.LoadScene(returnScene, LoadSceneMode.Single) != SceneEventProgressStatus.Started) { leaving = false; return; }
         PartyGameRotation.Reset(); PartyRoster.Current.ResetReady();
-        if (ranking != null) ranking.ScoreList.Clear();
+        if (ranking != null) { ranking.ScoreList.Clear(); ranking.RoundScoreList.Clear(); }
     }
     void BindPlayers()
     {
@@ -151,7 +152,7 @@ public sealed class FinalRanking : MonoBehaviour
     }
     void OnDestroy()
     {
-        if (ranking != null) ranking.ScoreList.OnListChanged -= ScoreChanged;
+        if (ranking != null) { ranking.ScoreList.OnListChanged -= ScoreChanged; ranking.RoundScoreList.OnListChanged -= ScoreChanged; }
         if (network != null && network.SceneManager != null) network.SceneManager.OnLoadEventCompleted -= Loaded;
     }
 }

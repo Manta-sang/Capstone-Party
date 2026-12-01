@@ -102,6 +102,10 @@ public class TF_GameManager : NetworkBehaviour
 
     // 칠하기 보고를 한 참가자가 몇 번 자리인지 서버가 직접 알아내기 위한 표 (Host에서만 사용)
     private readonly Dictionary<ulong, int> slotOfClient = new Dictionary<ulong, int>();
+    private struct PaintPose { public double time; public Bounds bounds; }
+    private readonly Dictionary<ulong, Queue<PaintPose>> paintHistory = new Dictionary<ulong, Queue<PaintPose>>();
+    private readonly Dictionary<ulong, double> paintWindow = new Dictionary<ulong, double>();
+    private readonly Dictionary<ulong, int> paintRequests = new Dictionary<ulong, int>();
     private int localSlot = -1; // 이 컴퓨터의 내 플레이어 자리 번호
     private NetworkObject localPlayerObject; // 이 컴퓨터의 내 플레이어
 
@@ -209,7 +213,7 @@ public class TF_GameManager : NetworkBehaviour
     {
         if (!IsServer || sceneName != gameObject.scene.name || entryBegun) return;
 
-        if (timedOut.Count > 0)
+        if (!PartyGameRotation.ExcludeUnloadedClients(NetworkManager, completed))
         {
             entryBegun = true;
             Fail("참가자의 씬 로딩이 시간 초과되었습니다. 방에서 다시 시작해 주세요.");
@@ -224,7 +228,7 @@ public class TF_GameManager : NetworkBehaviour
         if (entryBegun) return;
         entryBegun = true;
 
-        ulong[] clients = NetworkManager.ConnectedClientsIds.OrderBy(id => id).ToArray();
+        ulong[] clients = PartyGameRotation.ParticipantsFor(NetworkManager);
 
         if (clients.Length == 0 || clients.Length > MaxPlayers || spawnPoints == null || spawnPoints.Length < clients.Length ||
             characterPrefabs == null || characterPrefabs.Length == 0 ||
@@ -300,6 +304,7 @@ public class TF_GameManager : NetworkBehaviour
 
         if (IsServer)
         {
+            RecordPaintPositions();
             if (beginRequested && !entryBegun)
             {
                 beginRequested = false;
@@ -443,7 +448,7 @@ public class TF_GameManager : NetworkBehaviour
 
         if (IsServer)
         {
-            ServerApplyPaint(tileIndex, playerIndex);
+            if (slotOfClient.TryGetValue(NetworkManager.LocalClientId, out int localSlot)) ValidatePaint(NetworkManager.LocalClientId, tileIndex, localSlot);
         }
         else
         {
@@ -458,7 +463,57 @@ public class TF_GameManager : NetworkBehaviour
     {
         if (!slotOfClient.TryGetValue(rpcParams.Receive.SenderClientId, out int slot)) return;
 
-        ServerApplyPaint(tileIndex, slot);
+        ValidatePaint(rpcParams.Receive.SenderClientId, tileIndex, slot);
+    }
+
+    private void RecordPaintPositions()
+    {
+        foreach (ulong id in slotOfClient.Keys)
+        {
+            var player = NetworkManager.SpawnManager.GetPlayerNetworkObject(id);
+            if (player == null) continue;
+            var body = player.GetComponent<Collider>();
+            if (body == null || !body.enabled) continue;
+            if (!paintHistory.TryGetValue(id, out var history)) { history = new Queue<PaintPose>(); paintHistory.Add(id, history); }
+            double now = NetworkManager.ServerTime.Time;
+            while (history.Count > 0 && (now - history.Peek().time > .5 || history.Count >= 32)) history.Dequeue();
+            history.Enqueue(new PaintPose { time = now, bounds = body.bounds });
+        }
+    }
+
+    private void ValidatePaint(ulong id, int tileIndex, int slot)
+    {
+        if (!IsSpawned || !IsServer || grid == null) return;
+        var player = NetworkManager.SpawnManager.GetPlayerNetworkObject(id);
+        double now = NetworkManager.ServerTime.Time;
+        if (!paintWindow.TryGetValue(id, out double window) || now - window >= .25)
+        { paintWindow[id] = now; paintRequests[id] = 0; }
+        paintRequests[id]++;
+        if (paintRequests[id] > 16) return;
+        bool valid = player != null && paintRequests[id] <= 16 && grid.TryGetTileBounds(tileIndex, out var tileBounds);
+        var movement = player != null ? player.GetComponent<PlayerMovement>() : null;
+        var interaction = player != null ? player.GetComponent<PlayerInteraction>() : null;
+        valid &= movement != null && movement.enabled && interaction != null && !interaction.ServerKnockedBack;
+        bool touching = false;
+        if (valid)
+        {
+            grid.TryGetTileBounds(tileIndex, out tileBounds);
+            // A small contact tolerance and the last 0.5s of server-observed poses tolerate delayed reports.
+            tileBounds.Expand(new Vector3(.12f, .20f, .12f));
+            var body = player.GetComponent<Collider>();
+            touching = body != null && body.enabled && tileBounds.Intersects(body.bounds);
+            if (!touching && paintHistory.TryGetValue(id, out var history))
+                foreach (var pose in history) if (now - pose.time <= .5 && tileBounds.Intersects(pose.bounds)) { touching = true; break; }
+        }
+        if (valid && touching) { ServerApplyPaint(tileIndex, slot); return; }
+        if (id != NetworkManager.ServerClientId)
+            RejectPaintClientRpc(tileIndex, grid.GetTileOwner(tileIndex), new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { id } } });
+    }
+
+    [ClientRpc]
+    private void RejectPaintClientRpc(int tileIndex, int owner, ClientRpcParams rpc = default)
+    {
+        if (grid != null) grid.SetTileOwner(tileIndex, owner);
     }
 
     // Host 전용: 서버가 칠하기를 확정한다. 실제로 바뀌었으면 모든 참가자에게 알린다.

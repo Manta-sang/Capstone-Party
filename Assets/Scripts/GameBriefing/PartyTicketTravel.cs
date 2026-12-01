@@ -28,7 +28,35 @@ public sealed class PartyTicketTravel : MonoBehaviour {
   if(reverse)Destroy(gameObject);else for(int i=0;i<tickets.Length;i++){tickets[i].anchoredPosition=positions[i];tickets[i].localRotation=rotations[i];tickets[i].localScale=scales[i];}
  }
  void Loaded(Scene scene,LoadSceneMode mode){StopAllCoroutines();StartCoroutine(Animate(true));}
- public static void LoadAfterCover(NetworkManager network,string scene){if(current==null)Cover();if(current!=null)current.StartCoroutine(current.Load(network,scene));else network.SceneManager.LoadScene(scene,LoadSceneMode.Single);}
- IEnumerator Load(NetworkManager network,string scene){yield return new WaitForSecondsRealtime(duration+.1f);var status=network.SceneManager.LoadScene(scene,LoadSceneMode.Single);if(status!=SceneEventProgressStatus.Started){Debug.LogError("Ticket travel failed: "+status);PartyGameRotation.CancelPending();Destroy(gameObject);}}
+ public static void LoadAfterCover(NetworkManager network,string scene,System.Action<bool> completed=null){
+  if(current==null)Cover();
+  if(current!=null)current.StartCoroutine(current.Load(network,scene,completed));
+  else {
+   bool started=TryLoad(network,scene)==SceneEventProgressStatus.Started;
+   if(!started&&completed==null)PartyGameRotation.CancelPending();
+   completed?.Invoke(started);
+  }
+ }
+ static SceneEventProgressStatus TryLoad(NetworkManager network,string scene){
+  if(network==null||!network.IsListening||!network.IsServer||network.SceneManager==null)return SceneEventProgressStatus.SceneNotLoaded;
+  try{return network.SceneManager.LoadScene(scene,LoadSceneMode.Single);}
+  catch(System.Exception exception){Debug.LogWarning("Ticket travel exception: "+exception.Message);return SceneEventProgressStatus.SceneNotLoaded;}
+ }
+ IEnumerator Load(NetworkManager network,string scene,System.Action<bool> completed){
+  yield return new WaitForSecondsRealtime(duration+.1f);
+  float deadline=Time.realtimeSinceStartup+30;
+  var status=TryLoad(network,scene);
+  while(status==SceneEventProgressStatus.SceneEventInProgress&&Time.realtimeSinceStartup<deadline){yield return new WaitForSecondsRealtime(.5f);status=TryLoad(network,scene);}
+  bool started=status==SceneEventProgressStatus.Started;
+  if(!started){
+   Debug.LogWarning("Ticket travel failed: "+status);
+   if(completed==null)PartyGameRotation.CancelPending();
+   // Reveal the current screen on every participant after a failed departure.
+   if(PartyRoster.Current!=null&&PartyRoster.Current.IsSpawned&&PartyRoster.Current.IsServer)PartyRoster.Current.RevealTravelClientRpc();
+   else Reveal();
+  }
+  completed?.Invoke(started);
+ }
+ public static void Reveal(){if(current==null)return;current.StopAllCoroutines();current.StartCoroutine(current.Animate(true));}
  void OnDestroy(){SceneManager.sceneLoaded-=Loaded;if(current==this)current=null;}
 }

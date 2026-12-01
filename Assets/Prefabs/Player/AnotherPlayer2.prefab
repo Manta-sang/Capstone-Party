@@ -763,7 +763,8 @@ MonoBehaviour:
   pushPower: 10
   pushRadius: 3
   pushCooldown: 3
-  stunDuration: 0.8
+  stunDuration: 0.6
+  pushImmunityDuration: 1
   pushEffectPrefab: {fileID: 1269060166065924, guid: 1810168468ffe7b4db7f3c67e0743de4, type: 3}
   pushEffectPrefabs:
   - {fileID: 6145654522340348391, guid: d911cda3caeb9844f9d98873646ec0a8, type: 3}

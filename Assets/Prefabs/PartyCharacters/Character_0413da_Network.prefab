@@ -211,7 +211,8 @@ MonoBehaviour:
   pushPower: 10
   pushRadius: 3
   pushCooldown: 3
-  stunDuration: 0.8
+  stunDuration: 0.6
+  pushImmunityDuration: 1
 --- !u!114 &3352941813686185422
 MonoBehaviour:
   m_ObjectHideFlags: 0

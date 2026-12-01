@@ -142,7 +142,7 @@ public class SD_GameManager : NetworkBehaviour
     {
         if (!IsServer || sceneName != gameObject.scene.name || entryBegun) return;
 
-        if (timedOut.Count > 0)
+        if (!PartyGameRotation.ExcludeUnloadedClients(NetworkManager, completed))
         {
             entryBegun = true;
             Fail("참가자의 씬 로딩이 시간 초과되었습니다. 방에서 다시 시작해 주세요.");
@@ -157,7 +157,7 @@ public class SD_GameManager : NetworkBehaviour
         if (entryBegun) return;
         entryBegun = true;
 
-        ulong[] clients = NetworkManager.ConnectedClientsIds.OrderBy(id => id).ToArray();
+        ulong[] clients = PartyGameRotation.ParticipantsFor(NetworkManager);
 
         if (clients.Length == 0 || clients.Length > 4 || spawnPoints == null || spawnPoints.Length < clients.Length ||
             characterPrefabs == null || characterPrefabs.Length == 0 ||

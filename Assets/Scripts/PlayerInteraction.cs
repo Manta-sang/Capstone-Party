@@ -1,5 +1,6 @@
 using UnityEngine;
 using Unity.Netcode;
+using System.Collections.Generic;
 
 public class PlayerInteraction : NetworkBehaviour
 {
@@ -7,7 +8,8 @@ public class PlayerInteraction : NetworkBehaviour
     public float pushPower = 20f;
     public float pushRadius = 2f;
     public float pushCooldown = 3f;
-    public float stunDuration = 0.8f; // ★ 기절(넉백 및 조작 불가) 시간 추가
+    public float stunDuration = 0.6f;
+    [Min(0f)] public float pushImmunityDuration = 1f;
 
     [Header("밀치기 성공 연출")]
     // 배열 설정이 없는 기존 프리팹의 단일 이펙트 참조도 계속 사용할 수 있습니다.
@@ -21,6 +23,12 @@ public class PlayerInteraction : NetworkBehaviour
     [SerializeField, Range(0f, 1f)] private float pushHitVolume = 0.6f;
 
     private float lastPushTime = -100f;
+    private readonly HashSet<ulong> pushedPlayers = new HashSet<ulong>();
+    private readonly Collider[] pushHits = new Collider[64];
+    private double lastServerPushTime = double.NegativeInfinity;
+    private double serverKnockbackUntil;
+    private double serverPushImmuneUntil;
+    public bool ServerKnockedBack => IsServer && NetworkManager.ServerTime.Time < serverKnockbackUntil;
     // The local HUD reads the same clock and duration used by the actual input gate.
     public float PushCooldownProgress => pushCooldown <= 0f ? 1f : Mathf.Clamp01((Time.time - lastPushTime) / pushCooldown);
 
@@ -48,40 +56,36 @@ public class PlayerInteraction : NetworkBehaviour
 
     void PushOthers()
     {
-        Collider[] hitColliders = Physics.OverlapSphere(transform.position, pushRadius);
-
-        foreach (Collider hit in hitColliders)
-        {
-            if (hit.CompareTag("Player") && hit.gameObject != this.gameObject)
-            {
-                NetworkObject targetNetObj = hit.GetComponent<NetworkObject>();
-
-                if (targetNetObj != null)
-                {
-                    Vector3 pushDirection = hit.transform.position - transform.position;
-                    pushDirection.y = 0;
-
-                    ApplyKnockbackServerRpc(targetNetObj.NetworkObjectId, pushDirection.normalized, pushPower);
-                }
-            }
-        }
+        ApplyKnockbackServerRpc();
     }
 
     [ServerRpc]
-    void ApplyKnockbackServerRpc(ulong targetNetworkObjectId, Vector3 direction, float power)
+    void ApplyKnockbackServerRpc()
     {
-        // 서버에서도 같은 씬 규칙을 검사하여 넉백과 타격 연출 요청을 차단합니다.
-        if (gameObject.scene.name == "CrosswalkRun") return;
-
-        if (NetworkManager.Singleton.SpawnManager.SpawnedObjects.TryGetValue(targetNetworkObjectId, out NetworkObject targetObj))
+        if (!IsSpawned || !enabled || gameObject.scene.name == "CrosswalkRun" || GameStartPresentation.BlocksGameplayInput || ServerKnockedBack) return;
+        var movement = GetComponent<PlayerMovement>();
+        if (movement == null || !movement.enabled) return;
+        double now = NetworkManager.ServerTime.Time;
+        if (now - lastServerPushTime < Mathf.Max(0, pushCooldown)) return;
+        lastServerPushTime = now;
+        int count = Physics.OverlapSphereNonAlloc(transform.position, Mathf.Max(0, pushRadius) + .35f, pushHits, ~0, QueryTriggerInteraction.Ignore);
+        pushedPlayers.Clear();
+        for (int i = 0; i < count; i++)
         {
-            PlayerInteraction targetInteraction = targetObj.GetComponent<PlayerInteraction>();
-            if (targetInteraction != null)
-            {
-                targetInteraction.ApplyKnockbackClientRpc(direction, power);
-                // 서버가 넉백을 전달한 시점의 위치를 공유하여 모든 참가자에게 같은 타격을 보여줍니다.
-                PlayPushFeedbackClientRpc(targetObj.transform.position + pushEffectOffset, SelectPushEffectIndex());
-            }
+            var target = pushHits[i].GetComponentInParent<NetworkObject>();
+            if (target == null || target == NetworkObject || !target.IsSpawned || !target.IsPlayerObject || target.gameObject.scene != gameObject.scene || !pushedPlayers.Add(target.NetworkObjectId)) continue;
+            var targetInteraction = target.GetComponent<PlayerInteraction>();
+            var targetMovement = target.GetComponent<PlayerMovement>();
+            if (targetInteraction == null || !targetInteraction.enabled || targetMovement == null || !targetMovement.enabled) continue;
+            if (now < targetInteraction.serverPushImmuneUntil) continue;
+            Vector3 direction = target.transform.position - transform.position;
+            if (direction.sqrMagnitude > Mathf.Pow(Mathf.Max(0, pushRadius) + .35f, 2)) continue;
+            direction.y = 0;
+            if (direction.sqrMagnitude < .0001f) direction = transform.forward;
+            targetInteraction.serverKnockbackUntil = now + Mathf.Max(.02f, targetInteraction.stunDuration);
+            targetInteraction.serverPushImmuneUntil = now + Mathf.Max(0, targetInteraction.pushImmunityDuration);
+            targetInteraction.ApplyKnockbackClientRpc(direction.normalized, Mathf.Max(0, pushPower));
+            PlayPushFeedbackClientRpc(target.transform.position + pushEffectOffset, SelectPushEffectIndex());
         }
     }
 
@@ -91,23 +95,10 @@ public class PlayerInteraction : NetworkBehaviour
         if (!IsOwner) return;
 
         PlayerMovement myMovement = GetComponent<PlayerMovement>();
-        Rigidbody myRb = GetComponent<Rigidbody>();
-        Animator myAnim = GetComponent<Animator>();
-
-        if (myMovement != null)
+        if (myMovement != null && myMovement.enabled)
         {
-            myMovement.isKnockedBack = true;
-            // ★ 기존 0.5f에서 인스펙터에 설정한 stunDuration(0.8초)로 변경
-            myMovement.Invoke("ResetKnockback", stunDuration);
-        }
-
-        if (myAnim != null) myAnim.Play("Idle");
-
-        if (myRb != null)
-        {
-            myRb.velocity = new Vector3(0f, myRb.velocity.y, 0f);
-            Vector3 knockbackVelocity = direction * power;
-            myRb.velocity = new Vector3(knockbackVelocity.x, myRb.velocity.y, knockbackVelocity.z);
+            myMovement.BeginKnockback(direction, power, stunDuration);
+            if (myMovement.isKnockedBack) PushCameraShake.Play();
         }
     }
 

@@ -31,6 +31,7 @@ namespace CrosswalkRun
 
         private bool loadCompleted;
         private bool loading;
+        private string travelError;
         public bool IsLoading => loading;
         public bool ParticipantsReady { get; set; } = true;
         public static bool DeveloperSoloStart { get; set; }
@@ -69,9 +70,7 @@ namespace CrosswalkRun
         private void OnLoadCompleted(string scene, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut)
         {
             if (scene != gameObject.scene.name || !network.IsServer) return;
-            loadCompleted = timedOut.Count == 0;
-            foreach (ulong id in network.ConnectedClientsIds)
-                if (!completed.Contains(id)) loadCompleted = false;
+            loadCompleted = PartyGameRotation.ExcludeUnloadedClients(network, completed);
         }
 
         // 입력 권한과 캐릭터 생성 상태를 확인하며 참가자에게는 호스트 대기를 표시합니다.
@@ -92,6 +91,7 @@ namespace CrosswalkRun
             // 기본 버튼 문구는 Label에서, 상태별 안내는 이 컴포넌트의 Inspector에서 수정합니다.
             statusText.text = !online ? disconnectedText : loading ? loadingText :
                 !network.IsServer ? waitingHostText : ready ? "호스트가 미니게임을 선택해 주세요" : waitingPlayersText;
+            if (!loading && !string.IsNullOrEmpty(travelError)) statusText.text = travelError;
         }
 
         // 기존 방을 유지한 네트워크 씬 전환이며 클릭을 연속해도 한 번만 실행합니다.
@@ -113,8 +113,9 @@ namespace CrosswalkRun
         public void StartRandomGame()
         {
             if (!CanStart || network == null || !network.IsServer) return;
+            travelError = null;
             loading = true; Update();
-            if (!PartyGameRotation.StartRandom(network, out string error))
+            if (!PartyGameRotation.StartRandom(network, out string error, TravelFailed))
             { loading = false; Update(); statusText.text = error; Debug.LogWarning(error); }
         }
 
@@ -122,6 +123,7 @@ namespace CrosswalkRun
         private void StartMiniGame(string sceneName)
         {
             if (!CanStart) return;
+            travelError = null;
             if (string.IsNullOrWhiteSpace(sceneName) || !Application.CanStreamedLevelBeLoaded(sceneName))
             {
                 Debug.LogError("[Character 이동] Build Settings에서 이동할 씬을 확인해 주세요: " + sceneName);
@@ -129,14 +131,23 @@ namespace CrosswalkRun
             }
             loading = true;
             Update();
-            bool started=PartyGameRotation.StartSelected(network,sceneName,out string travelError);
+            bool started=PartyGameRotation.StartSelected(network,sceneName,out string requestError,TravelFailed);
             if(started)return;
+            travelError = requestError;
             var status = SceneEventProgressStatus.SceneNotLoaded;
             if (status != SceneEventProgressStatus.Started)
             {
                 loading = false;
                 Debug.LogWarning("[Character 재시작] 씬 이동 실패: " + status);
             }
+        }
+
+        private void TravelFailed(string reason)
+        {
+            if (this == null) return;
+            loading = false;
+            travelError = reason;
+            statusText.text = reason;
         }
 
         // 다음 복귀에서 이벤트와 클릭 처리가 중복되지 않도록 구독을 해제합니다.

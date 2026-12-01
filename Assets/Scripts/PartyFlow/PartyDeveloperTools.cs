@@ -14,11 +14,11 @@ public sealed class PartyDeveloperTools : MonoBehaviour {
  public Button soloStartButton;
  public static bool Visible {get;private set;}=false;
  static PartyDeveloperTools instance;
- Canvas canvas;NetworkManager observed;bool wasOnline;float refreshAt,nextThemeAt;string feedback="";BlockFall.BlockFallGame block;SD_GameManager blade;QteSceneController qte;
+ Canvas canvas;NetworkManager observed;bool wasOnline;float refreshAt;string feedback="";BlockFall.BlockFallGame block;SD_GameManager blade;QteSceneController qte;
  [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]static void Clear(){instance=null;Visible=false;}
  [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
  static void Install(){if(instance!=null)return;var prefab=Resources.Load<GameObject>("PartyDeveloperTools");if(prefab!=null)Instantiate(prefab);else Debug.LogError("PartyDeveloperTools prefab missing; build it with Tools/Party/Build Common Developer Tools.");}
- void Awake(){if(instance!=null){Destroy(gameObject);return;}instance=this;transform.localScale=Vector3.one;DontDestroyOnLoad(gameObject);canvas=GetComponent<Canvas>();SceneManager.sceneLoaded+=Loaded;RefreshScene();}
+ void Awake(){if(instance!=null){Destroy(gameObject);return;}instance=this;transform.localScale=Vector3.one;DontDestroyOnLoad(gameObject);canvas=GetComponent<Canvas>();gameObject.AddComponent<PartyMasterVolume>();SceneManager.sceneLoaded+=Loaded;RefreshScene();}
  void Loaded(Scene scene,LoadSceneMode mode){RefreshScene();}
  void RefreshScene(){
   canvas.enabled=true;panel.SetActive(Visible);feedback="";
@@ -32,11 +32,6 @@ public sealed class PartyDeveloperTools : MonoBehaviour {
   var network=NetworkManager.Singleton;
   if(observed!=network){if(observed!=null)observed.OnServerStarted-=NewSession;observed=network;if(observed!=null)observed.OnServerStarted+=NewSession;}
   bool online=network!=null&&network.IsListening;if(wasOnline&&!online){PartyGameRotation.Reset();CrosswalkRun.CharacterRoundRestart.DeveloperSoloStart=false;}wasOnline=online;
-  if(Time.unscaledTime>=nextThemeAt){
-   nextThemeAt=Time.unscaledTime+1;
-   foreach(var b in FindObjectsOfType<Button>(true))if(b.GetComponent<PartyButtonFeedback>()==null)b.gameObject.AddComponent<PartyButtonFeedback>();
-   foreach(var t in FindObjectsOfType<TMP_Text>(true))if(t.font!=status.font){t.font=status.font;t.fontSharedMaterial=status.font.material;}
-  }
   if(Input.GetKeyDown(KeyCode.Escape)){Visible=!Visible;panel.SetActive(Visible);}
   if(Time.unscaledTime<refreshAt)return;refreshAt=Time.unscaledTime+.15f;
   bool authority=!online||network.IsServer;bool available=authority&&!PartyGameRotation.Loading;
@@ -50,6 +45,12 @@ public sealed class PartyDeveloperTools : MonoBehaviour {
   status.text=SceneManager.GetActiveScene().name+" · "+(!online?"오프라인":network.IsServer?"호스트":"참가자 · 이동은 호스트만")+"\n추첨 진행 "+PartyGameRotation.PlayedCount+" / 5"+(string.IsNullOrEmpty(game)?"":"\n"+game)+(string.IsNullOrEmpty(feedback)?"":"\n"+feedback);
  }
  void NewSession(){PartyGameRotation.Reset();CrosswalkRun.CharacterRoundRestart.DeveloperSoloStart=false;}
+ public static void RegisterUI(GameObject root){
+  if(root==null)return;
+  foreach(var button in root.GetComponentsInChildren<Button>(true))if(button.GetComponent<PartyButtonFeedback>()==null)button.gameObject.AddComponent<PartyButtonFeedback>();
+  if(instance==null||instance.status==null)return;
+  foreach(var text in root.GetComponentsInChildren<TMP_Text>(true))if(text.font==null)text.font=instance.status.font;
+ }
  public void StartSoloGame(){var round=FindObjectOfType<CrosswalkRun.CharacterRoundRestart>();if(round!=null&&round.CanStartSolo){round.StartSoloGame();feedback="1인 테스트 시작";}}
  public void GoCrosswalk()=>Travel("CrosswalkRun");public void GoSawBlade()=>Travel("SawBladeDodge");public void GoQte()=>Travel("Qte");public void GoTileFlip()=>Travel("TileFlip");public void GoBlockFall()=>Travel("BlockFall");
  public void GoCharacter()=>Travel("Character");public void GoRanking()=>Travel("Ranking");public void Restart()=>Travel(SceneManager.GetActiveScene().name);

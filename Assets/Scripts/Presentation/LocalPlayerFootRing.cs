@@ -17,11 +17,14 @@ public sealed class LocalPlayerFootRing : MonoBehaviour
     private Collider bodyCollider;
     private LineRenderer ring;
     private Material ringMaterial;
+    private readonly RaycastHit[] surfaceHits = new RaycastHit[24];
+    private TF_TileGridManager tileGrid;
 
     private void Awake()
     {
         player = GetComponent<NetworkObject>();
         bodyCollider = GetComponent<Collider>();
+        tileGrid = FindObjectOfType<TF_TileGridManager>();
     }
 
     private void LateUpdate()
@@ -40,11 +43,35 @@ public sealed class LocalPlayerFootRing : MonoBehaviour
         ring.enabled = visible;
         if (!visible) return;
 
-        // 캐릭터 회전과 상관없이 수평을 유지하고 콜라이더 바닥 높이를 따라갑니다.
+        Vector3 center = ResolveCenter();
+        ring.transform.SetPositionAndRotation(center, Quaternion.Euler(90f, 0f, 0f));
+        for (int i = 0; i < Segments; i++)
+        {
+            float angle = i * (2f * Mathf.PI / Segments);
+            ring.SetPosition(i, center + new Vector3(Mathf.Cos(angle) * radius, 0, Mathf.Sin(angle) * radius));
+        }
+    }
+
+    private Vector3 ResolveCenter()
+    {
         Vector3 center = transform.position;
         if (bodyCollider != null) center.y = bodyCollider.bounds.min.y;
-        center.y += heightOffset;
-        ring.transform.SetPositionAndRotation(center, Quaternion.Euler(90f, 0f, 0f));
+        int count = Physics.RaycastNonAlloc(center + Vector3.up * .75f, Vector3.down, surfaceHits, 1.5f,
+            ~0, QueryTriggerInteraction.Collide);
+        for (int i = 0; i < count; i++)
+        {
+            var hit = surfaceHits[i];
+            if (hit.collider.transform.IsChildOf(transform) || hit.normal.y < .6f ||
+                hit.collider.GetComponentInParent<PlayerMovement>() != null) continue;
+            var tile = hit.collider.GetComponentInParent<TF_Tile>();
+            if (hit.collider.isTrigger && tile == null) continue;
+            float surface = tile != null ? Mathf.Max(hit.point.y, tile.SurfaceHeight) : hit.point.y;
+            center.y = Mathf.Max(center.y, surface);
+        }
+        if (tileGrid != null && tileGrid.TryGetSurfaceHeight(transform.position, out float visualHeight))
+            center.y = Mathf.Max(center.y, visualHeight);
+        center.y += Mathf.Max(heightOffset, width * .5f + .025f);
+        return center;
     }
 
     private void CreateRing()
@@ -61,7 +88,7 @@ public sealed class LocalPlayerFootRing : MonoBehaviour
         ring = marker.AddComponent<LineRenderer>();
         ringMaterial = new Material(shader);
         ring.sharedMaterial = ringMaterial;
-        ring.useWorldSpace = false;
+        ring.useWorldSpace = true;
         ring.loop = true;
         ring.alignment = LineAlignment.TransformZ;
         ring.shadowCastingMode = ShadowCastingMode.Off;
@@ -70,11 +97,6 @@ public sealed class LocalPlayerFootRing : MonoBehaviour
         ring.startColor = ring.endColor = ringColor;
         ring.startWidth = ring.endWidth = width;
 
-        for (int i = 0; i < Segments; i++)
-        {
-            float angle = i * (2f * Mathf.PI / Segments);
-            ring.SetPosition(i, new Vector3(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius, 0f));
-        }
     }
 
     private void OnDisable()

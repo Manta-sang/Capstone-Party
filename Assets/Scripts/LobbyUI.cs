@@ -23,12 +23,13 @@ public class LobbyUI : MonoBehaviour
         createRoomButton.interactable = available;
         joinRoomButton.interactable = available;
         roomCodeInput.interactable = available;
-        if (backButton != null) backButton.interactable = available;
+        if (backButton != null) backButton.interactable = available || lobbyRelayManager != null && lobbyRelayManager.CanCancel;
     }
 
     public void BackToNickname()
     {
-        if (lobbyRelayManager == null || lobbyRelayManager.IsBusy) return;
+        if (lobbyRelayManager == null) return;
+        if (lobbyRelayManager.IsBusy) { lobbyRelayManager.CancelConnection(); return; }
         var network = Unity.Netcode.NetworkManager.Singleton;
         if(network != null && network.IsListening) return;
         if(network != null) Destroy(network.gameObject);
@@ -46,7 +47,7 @@ public class LobbyUI : MonoBehaviour
         // LobbyRelayManager의 상태 메시지를 화면에도 출력합니다.
         lobbyRelayManager.StatusChanged += UpdateStatus;
 
-        statusText.text = "방을 만들거나 방 코드를 입력하세요.";
+        statusText.text = lobbyRelayManager.InitialStatus();
     }
 
     private void CreateRoom()

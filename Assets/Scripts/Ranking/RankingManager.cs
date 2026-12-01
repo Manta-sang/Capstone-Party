@@ -26,6 +26,7 @@ namespace CrosswalkRun
         public static RankingManager Instance { get; private set; }
 
         public NetworkList<PlayerScoreData> ScoreList;
+        public NetworkList<PlayerScoreData> RoundScoreList;
 
         // ★ 현재 몇 번째 라운드인지 기억 (기본값 1)
         public NetworkVariable<int> CurrentRound = new NetworkVariable<int>(1);
@@ -46,6 +47,18 @@ namespace CrosswalkRun
             DontDestroyOnLoad(gameObject);
 
             ScoreList = new NetworkList<PlayerScoreData>();
+            RoundScoreList = new NetworkList<PlayerScoreData>();
+        }
+
+        public void BeginRound()
+        {
+            if (!IsServer) return;
+            RoundScoreList.Clear();
+            foreach (ulong id in NetworkManager.ConnectedClientsIds)
+            {
+                string name = PartyRoster.Current != null ? PartyRoster.Current.NameFor(id, $"Player {id}") : $"Player {id}";
+                RoundScoreList.Add(new PlayerScoreData { ClientId = id, PlayerName = name, Score = 0 });
+            }
         }
 
         public void AddScore(ulong clientId, string playerName, int points)
@@ -54,19 +67,25 @@ namespace CrosswalkRun
             // 모든 미니게임은 점수 저장 시 동일한 참가자 닉네임을 사용한다.
             if (PartyRoster.Current != null) playerName = PartyRoster.Current.NameFor(clientId, playerName);
 
-            for (int i = 0; i < ScoreList.Count; i++)
+            AddToList(RoundScoreList, clientId, playerName, points);
+            AddToList(ScoreList, clientId, playerName, points);
+        }
+
+        private static void AddToList(NetworkList<PlayerScoreData> list, ulong clientId, string playerName, int points)
+        {
+            for (int i = 0; i < list.Count; i++)
             {
-                if (ScoreList[i].ClientId == clientId)
+                if (list[i].ClientId == clientId)
                 {
-                    var data = ScoreList[i];
+                    var data = list[i];
                     data.Score += points;
                     data.PlayerName = playerName;
-                    ScoreList[i] = data;
+                    list[i] = data;
                     return;
                 }
             }
 
-            ScoreList.Add(new PlayerScoreData
+            list.Add(new PlayerScoreData
             {
                 ClientId = clientId,
                 PlayerName = playerName,

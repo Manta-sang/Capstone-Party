@@ -89,17 +89,12 @@ namespace CrosswalkRun
         {
             if (!network.IsServer || sceneName != gameObject.scene.name || spawnRequested) return;
             spawnRequested = true;
-            if (timedOut.Count > 0)
+            if (!PartyGameRotation.ExcludeUnloadedClients(network, completed))
             {
                 Fail("참가자의 씬 로딩이 시간 초과되었습니다. 방에서 다시 시작해 주세요.");
                 return;
             }
-            var clients = network.ConnectedClientsIds.OrderBy(id => id).ToArray();
-            if (clients.Any(id => !completed.Contains(id)))
-            {
-                Fail("아직 로딩을 완료하지 않은 참가자가 있습니다.");
-                return;
-            }
+            var clients = PartyGameRotation.ParticipantsFor(network);
             StartCoroutine(SpawnPlayers(clients));
         }
 

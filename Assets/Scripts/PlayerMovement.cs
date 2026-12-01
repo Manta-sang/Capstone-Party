@@ -25,11 +25,47 @@ public class PlayerMovement : NetworkBehaviour
     private readonly RaycastHit[] groundHits = new RaycastHit[16];
     public bool IsGrounded => isGrounded;
     private Quaternion targetRotation;
+    private Vector3 inputDirection;
+    private bool jumpRequested;
+    private float knockbackEndsAt;
+    private float knockbackDeceleration;
+
+    public override void OnNetworkSpawn()
+    {
+        base.OnNetworkSpawn();
+        ConfigurePhysicsAuthority();
+    }
+
+    public override void OnGainedOwnership()
+    {
+        base.OnGainedOwnership();
+        ConfigurePhysicsAuthority();
+    }
+
+    public override void OnLostOwnership()
+    {
+        base.OnLostOwnership();
+        ConfigurePhysicsAuthority();
+        ResetKnockback();
+    }
+
+    private void ConfigurePhysicsAuthority()
+    {
+        // Only the owner simulates physics. Remote transforms interpolate through NetworkTransform.
+        var body = GetComponent<Rigidbody>();
+        if (body == null) return;
+        body.isKinematic = !IsOwner;
+        body.interpolation = IsOwner ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
+        targetRotation = body.rotation;
+        inputDirection = Vector3.zero;
+        jumpRequested = false;
+    }
 
     void Start()
     {
         anim = GetComponent<Animator>();
         rb = GetComponent<Rigidbody>();
+        rb.interpolation = IsOwner ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
         movementCollider = GetComponent<Collider>();
         netAnim = GetComponent<ClientNetworkAnimator>(); // ★ 컴포넌트 가져오기
         targetRotation = transform.rotation;
@@ -41,30 +77,29 @@ public class PlayerMovement : NetworkBehaviour
     void Update()
     {
         if (!IsOwner) return;
-        if (GameStartPresentation.BlocksGameplayInput) return;
-        if (isKnockedBack) return;
+        if (GameStartPresentation.BlocksGameplayInput || isKnockedBack)
+        {
+            inputDirection = Vector3.zero;
+            jumpRequested = false;
+            return;
+        }
 
         float horizontalInput = Input.GetAxisRaw("Horizontal");
         float verticalInput = Input.GetAxisRaw("Vertical");
 
-        Vector3 movement = new Vector3(horizontalInput, 0f, verticalInput).normalized;
+        inputDirection = new Vector3(horizontalInput, 0f, verticalInput).normalized;
 
-        if (movement.magnitude >= 0.1f)
+        if (inputDirection.sqrMagnitude >= 0.01f)
         {
-            targetRotation = Quaternion.LookRotation(movement);
+            targetRotation = Quaternion.LookRotation(inputDirection);
             anim.SetBool("isMoving", true); // Bool은 기본 anim으로 해도 자동 동기화됨
-
-            ApplyHorizontalMovement(movement * moveSpeed);
         }
         else
         {
             anim.SetBool("isMoving", false);
-            ApplyHorizontalMovement(Vector3.zero);
         }
 
-        transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, rotationSpeed * Time.deltaTime);
-
-        if (Input.GetKeyDown(KeyCode.Space)) TryJump();
+        if (Input.GetKeyDown(KeyCode.Space)) jumpRequested = true;
     }
     public bool TryJump()
     {
@@ -97,7 +132,7 @@ public class PlayerMovement : NetworkBehaviour
         if (CrosswalkRun.SlipperyZone.TryGetAcceleration(feet, out float acceleration))
         {
             Vector3 current = new Vector3(rb.velocity.x, 0f, rb.velocity.z);
-            desired = Vector3.MoveTowards(current, desired, acceleration * Time.deltaTime);
+            desired = Vector3.MoveTowards(current, desired, acceleration * Time.fixedDeltaTime);
         }
         // Stop driving into a wall or platform face before the solver can launch us.
         for(int pass=0;pass<2&&desired.sqrMagnitude>.001f;pass++){
@@ -115,6 +150,18 @@ public class PlayerMovement : NetworkBehaviour
         isGrounded=CheckGround();
         groundedSteps=isGrounded?groundedSteps+1:0;
         if(groundedSteps>=2)jumpInFlight=false;
+        if (isKnockedBack)
+        {
+            Vector3 horizontal = new Vector3(rb.velocity.x, 0, rb.velocity.z);
+            horizontal = Vector3.MoveTowards(horizontal, Vector3.zero, knockbackDeceleration * Time.fixedDeltaTime);
+            rb.velocity = new Vector3(horizontal.x, rb.velocity.y, horizontal.z);
+            if (Time.fixedTime < knockbackEndsAt) return;
+            ResetKnockback();
+        }
+        Vector3 desired = GameStartPresentation.BlocksGameplayInput ? Vector3.zero : inputDirection * moveSpeed;
+        ApplyHorizontalMovement(desired);
+        rb.MoveRotation(Quaternion.Slerp(rb.rotation, targetRotation, 1f - Mathf.Exp(-rotationSpeed * Time.fixedDeltaTime)));
+        if (jumpRequested) { jumpRequested = false; TryJump(); }
         if(!isKnockedBack){
             Vector3 velocity=rb.velocity;
             float maximumRise=NormalJumpSpeed;
@@ -157,5 +204,31 @@ public class PlayerMovement : NetworkBehaviour
     public void ResetKnockback()
     {
         isKnockedBack = false;
+    }
+
+    public void BeginKnockback(Vector3 direction, float speed, float duration)
+    {
+        if (!IsOwner || !enabled) return;
+        if (rb == null) rb = GetComponent<Rigidbody>();
+        if (rb == null || rb.isKinematic) return;
+        direction.y = 0;
+        speed = Mathf.Max(0, speed);
+        duration = Mathf.Max(Time.fixedDeltaTime, duration);
+        CancelInvoke(nameof(ResetKnockback));
+        isKnockedBack = true;
+        knockbackEndsAt = Time.fixedTime + duration;
+        knockbackDeceleration = speed / duration;
+        inputDirection = Vector3.zero;
+        jumpRequested = false;
+        rb.interpolation = RigidbodyInterpolation.Interpolate;
+        rb.velocity = direction.normalized * speed + Vector3.up * rb.velocity.y;
+        if (anim != null) anim.SetBool("isMoving", false);
+    }
+
+    private void OnDisable()
+    {
+        inputDirection = Vector3.zero;
+        jumpRequested = false;
+        ResetKnockback();
     }
 }

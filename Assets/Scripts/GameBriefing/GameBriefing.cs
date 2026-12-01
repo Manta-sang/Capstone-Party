@@ -15,10 +15,16 @@ public sealed class GameBriefing : MonoBehaviour
     NetworkManager network;
     bool ready, leaving;
     int shown = -1, lastSecond = -2;
+    readonly HashSet<ulong> loadedClients = new HashSet<ulong>();
+    float loadingDeadline, nextTravelAttempt;
+    int departureAttempts;
+    string travelError;
+    bool returningToCabin;
     void Awake()
     {
         readingSeconds = 5f;
         network = NetworkManager.Singleton;
+        loadingDeadline = Time.realtimeSinceStartup + 120;
         var clip = Resources.Load<AudioClip>("BriefingAudio/BossaNovaCountdown5s");
         if (clip != null)
         {
@@ -37,12 +43,17 @@ public sealed class GameBriefing : MonoBehaviour
     void Loaded(string scene, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut)
     {
         if (scene != gameObject.scene.name || !network.IsServer) return;
-        ready = true;
-        foreach (var id in network.ConnectedClientsIds) if (!completed.Contains(id)) ready = false;
+        ready = PartyGameRotation.ExcludeUnloadedClients(network, completed);
+        foreach (ulong id in completed) loadedClients.Add(id);
     }
     void Update()
     {
         var roster = PartyRoster.Current;
+        if (network != null && network.IsServer && loadedClients.Count > 0)
+        {
+            ready = true;
+            foreach (ulong id in PartyGameRotation.ParticipantsFor(network)) if (!loadedClients.Contains(id)) ready = false;
+        }
         int index = roster != null ? roster.BriefingGame.Value : 0;
         if (index >= 0 && index < guides.Length && index != shown)
         {
@@ -61,10 +72,33 @@ public sealed class GameBriefing : MonoBehaviour
             countdownText.text = seconds < 0 ? "—" : seconds.ToString("0");
             statusText.text = seconds < 0 ? "참가자의 로딩을 기다리고 있습니다." : "조작법을 확인해 주세요. 잠시 후 자동으로 출발합니다.";
         }
-        if (network == null || !network.IsServer || endsAt < 0 || seconds > 0 || leaving || shown < 0) return;
+        if (!string.IsNullOrEmpty(travelError)) statusText.text = travelError;
+        if (network == null || !network.IsServer || leaving || Time.realtimeSinceStartup < nextTravelAttempt) return;
+        if (returningToCabin) { ReturnToCabin(); return; }
+        if (!ready && Time.realtimeSinceStartup >= loadingDeadline)
+        { ReturnToCabin(); return; }
+        if (endsAt < 0 || seconds > 0 || shown < 0) return;
         leaving = true;
         roster.CoverTravelClientRpc();
-        PartyTicketTravel.LoadAfterCover(network, guides[shown].scene);
+        PartyTicketTravel.LoadAfterCover(network, guides[shown].scene, started =>
+        {
+            if (this == null || started) return;
+            leaving = false; departureAttempts++; nextTravelAttempt = Time.realtimeSinceStartup + 3;
+            travelError = "씬 이동이 지연되고 있습니다. 다시 연결하는 중입니다.";
+            if (departureAttempts >= 3) ReturnToCabin();
+        });
+    }
+    void ReturnToCabin()
+    {
+        returningToCabin = true;
+        PartyGameRotation.CancelPending();
+        leaving = true;
+        travelError = "로딩을 완료하지 못해 대기실로 돌아갑니다.";
+        PartyTicketTravel.LoadAfterCover(network, "Character", started =>
+        {
+            if (this == null || started) return;
+            leaving = false; nextTravelAttempt = Time.realtimeSinceStartup + 5;
+        });
     }
     void UpdateBriefingMusic(double endsAt)
     {

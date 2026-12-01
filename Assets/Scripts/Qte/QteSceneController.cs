@@ -143,7 +143,7 @@ public sealed class QteSceneController : MonoBehaviour
     private void OnSceneLoaded(string scene, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut)
     {
         if (scene != gameObject.scene.name || spawnRequested) return;
-        if (timedOut.Count > 0 || network.ConnectedClientsIds.Any(id => !completed.Contains(id))) { FailEntry("참가자의 씬 로딩을 완료하지 못했습니다."); return; }
+        if (!PartyGameRotation.ExcludeUnloadedClients(network, completed)) { FailEntry("참가자의 씬 로딩을 완료하지 못했습니다."); return; }
         spawnRequested = true;
         StartCoroutine(SpawnPlayers());
     }
@@ -152,7 +152,7 @@ public sealed class QteSceneController : MonoBehaviour
     {
         yield return null;
         if (network == null || !network.IsServer) yield break;
-        ulong[] clients = network.ConnectedClientsIds.OrderBy(id => id).ToArray();
+        ulong[] clients = PartyGameRotation.ParticipantsFor(network);
         if (clients.Length == 0 || clients.Length > 4 || characterPrefabs == null || characterPrefabs.Length == 0 ||
             spawnPoints == null || spawnPoints.Length < clients.Length || spawnPoints.Take(clients.Length).Any(p => p == null) || characterPrefabs.Any(p => p == null))
         { FailEntry("참가자 4명과 캐릭터 스폰 설정을 확인해 주세요."); yield break; }

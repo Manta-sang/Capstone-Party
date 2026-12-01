@@ -159,7 +159,7 @@ public class TF_TileGridManager : MonoBehaviour
     public bool SetTileOwner(int tileIndex, int playerIndex)
     {
         if (tileIndex < 0 || tileIndex >= tileOwners.Length) return false;
-        if (playerIndex < 0 || playerIndex >= MaxPlayers) return false;
+        if (playerIndex < NoOwner || playerIndex >= MaxPlayers) return false;
 
         int previousOwner = tileOwners[tileIndex];
         if (previousOwner == playerIndex) return false; // 같은 색 재방문은 무시
@@ -170,8 +170,11 @@ public class TF_TileGridManager : MonoBehaviour
             scores[previousOwner]--;
             OnScoreChanged?.Invoke(previousOwner, scores[previousOwner]);
         }
-        scores[playerIndex]++;
-        OnScoreChanged?.Invoke(playerIndex, scores[playerIndex]);
+        if (playerIndex >= 0)
+        {
+            scores[playerIndex]++;
+            OnScoreChanged?.Invoke(playerIndex, scores[playerIndex]);
+        }
 
         tileOwners[tileIndex] = playerIndex;
         ApplyTileVisual(tileIndex, playerIndex);
@@ -221,6 +224,26 @@ public class TF_TileGridManager : MonoBehaviour
     {
         if (playerIndex < 0 || playerIndex >= scores.Length) return 0;
         return scores[playerIndex];
+    }
+
+    public bool TryGetTileBounds(int tileIndex, out Bounds bounds)
+    {
+        bounds = default;
+        if (tiles == null || tileIndex < 0 || tileIndex >= tiles.Length || tiles[tileIndex] == null) return false;
+        var tile = tiles[tileIndex];
+        var collider = tile.GetComponent<Collider>();
+        bounds = collider != null ? collider.bounds : new Bounds(tile.transform.position, tile.WorldSize);
+        return true;
+    }
+
+    public int GetTileOwner(int tileIndex) => tileOwners != null && tileIndex >= 0 && tileIndex < tileOwners.Length ? tileOwners[tileIndex] : NoOwner;
+
+    public bool TryGetSurfaceHeight(Vector3 position, out float height)
+    {
+        height = 0;
+        if (!TryGetTileIndex(position, out int index) || tiles == null || tiles[index] == null) return false;
+        height = tiles[index].SurfaceHeight;
+        return true;
     }
 
     /// <summary>플레이어(자리)의 색 번호. 캐릭터 프리팹 번호와 같다. 잘못된 번호면 -1. 초상화 같은 캐릭터별 이미지를 고를 때도 쓴다</summary>

@@ -21,6 +21,7 @@ public class PartyRoster : NetworkBehaviour
     public NetworkVariable<double> FinalReturnAt = new NetworkVariable<double>(-1);
     public NetworkVariable<int> BriefingGame = new NetworkVariable<int>(-1);
     [ClientRpc] public void CoverTravelClientRpc(){ PartyTicketTravel.Cover(); }
+    [ClientRpc] public void RevealTravelClientRpc(){ PartyTicketTravel.Reveal(); }
     public NetworkVariable<int> GamesStarted = new NetworkVariable<int>(0);
     private void Awake() => Members = new NetworkList<Member>();
     public override void OnNetworkSpawn()

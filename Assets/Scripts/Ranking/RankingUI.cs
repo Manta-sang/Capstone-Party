@@ -11,6 +11,9 @@ public class RankingUI : MonoBehaviour
     [Header("순위 텍스트 UI (1등~4등)")]
     public TextMeshProUGUI[] rankTexts;
     public TMP_Text[] scoreValues;
+    [Header("이번 판 결과")]
+    public TMP_Text[] roundRankTexts;
+    public TMP_Text[] roundScoreValues;
     [Header("버튼 UI 연결")]
     public UnityEngine.UI.Button actionButton;
     public TextMeshProUGUI actionButtonText;
@@ -26,6 +29,7 @@ public class RankingUI : MonoBehaviour
     private NetworkManager network;
     private bool sceneReady;
     private bool loading;
+    private string travelError;
     private void LateUpdate()
     {
         if (!FinalResult) return;
@@ -63,9 +67,7 @@ public class RankingUI : MonoBehaviour
     private void OnLoadCompleted(string scene, LoadSceneMode mode, List<ulong> completed, List<ulong> timedOut)
     {
         if (scene != gameObject.scene.name || network == null || !network.IsServer) return;
-        sceneReady = timedOut.Count == 0;
-        foreach (ulong id in network.ConnectedClientsIds)
-            if (!completed.Contains(id)) sceneReady = false;
+        sceneReady = PartyGameRotation.ExcludeUnloadedClients(network, completed);
     }
 
     // 점수 동기화가 UI Start보다 늦어도 연결하고, 이후 변경은 이벤트로 갱신합니다.
@@ -74,15 +76,24 @@ public class RankingUI : MonoBehaviour
         var current = RankingManager.Instance;
         if (ranking != current)
         {
-            if (ranking != null && ranking.ScoreList != null) ranking.ScoreList.OnListChanged -= OnScoreChanged;
+            if (ranking != null && ranking.ScoreList != null)
+            {
+                ranking.ScoreList.OnListChanged -= OnScoreChanged;
+                ranking.RoundScoreList.OnListChanged -= OnScoreChanged;
+            }
             ranking = current;
-            if (ranking != null && ranking.ScoreList != null) ranking.ScoreList.OnListChanged += OnScoreChanged;
+            if (ranking != null && ranking.ScoreList != null)
+            {
+                ranking.ScoreList.OnListChanged += OnScoreChanged;
+                ranking.RoundScoreList.OnListChanged += OnScoreChanged;
+            }
             RefreshScores();
         }
         if (actionButton != null)
             actionButton.interactable = network != null && network.IsListening && network.IsServer && sceneReady && !loading && !FinalResult;
         if(actionButtonText!=null)actionButtonText.text=FinalResult?"캐릭터 로비로 돌아가기":"다음 게임으로 가기";
         if(flowHint!=null)flowHint.text=FinalResult?"최종 누적 결과입니다. 호스트가 버튼을 누르면 모두 로비로 돌아갑니다.":"호스트가 버튼을 누르면 모두 다음 무작위 게임으로 이동합니다.";
+        if (flowHint != null && !string.IsNullOrEmpty(travelError)) flowHint.text = travelError;
     }
 
     private void OnScoreChanged(NetworkListEvent<PlayerScoreData> change) => RefreshScores();
@@ -90,18 +101,26 @@ public class RankingUI : MonoBehaviour
     // 각 게임의 호스트가 기록한 누적 점수를 내림차순으로 표시합니다. 로비 복귀 시 초기화하지 않습니다.
     private void RefreshScores()
     {
+        RefreshBoard(ranking != null ? ranking.ScoreList : null, rankTexts, scoreValues, false);
+        RefreshBoard(ranking != null ? ranking.RoundScoreList : null, roundRankTexts, roundScoreValues, true);
+    }
+
+    private static void RefreshBoard(NetworkList<PlayerScoreData> list, TMP_Text[] names, TMP_Text[] values, bool round)
+    {
+        if (names == null) return;
         var scores = new List<PlayerScoreData>();
-        if (ranking != null && ranking.ScoreList != null)
-            foreach (var entry in ranking.ScoreList) scores.Add(entry);
+        string scorePrefix = round ? "+" : "";
+        if (list != null)
+            foreach (var entry in list) scores.Add(entry);
         scores.Sort((a, b) => { int order = b.Score.CompareTo(a.Score); return order != 0 ? order : a.ClientId.CompareTo(b.ClientId); });
-        if (rankTexts == null) return;
-        for (int i = 0; i < rankTexts.Length; i++)
+        for (int i = 0; i < names.Length; i++)
         {
-            if (rankTexts[i] == null) continue;
+            if (names[i] == null) continue;
             int rank = i + 1;
             while (rank > 1 && i < scores.Count && scores[rank - 2].Score == scores[i].Score) rank--;
-            rankTexts[i].text = i < scores.Count ? $"{rank}등: {scores[i].PlayerName}" : $"{i + 1}등: -";
-            if(scoreValues!=null&&i<scoreValues.Length&&scoreValues[i]!=null)scoreValues[i].text=i<scores.Count?scores[i].Score+"점":"—";
+            names[i].text = i < scores.Count ? $"{rank}위  {scores[i].PlayerName}" : $"{i + 1}위  —";
+            if (values != null && i < values.Length && values[i] != null)
+                values[i].text = i < scores.Count ? $"{scorePrefix}{scores[i].Score}점" : "—";
         }
     }
 
@@ -112,8 +131,8 @@ public class RankingUI : MonoBehaviour
         if (network == null || !network.IsListening || !network.IsServer || !sceneReady || loading) return;
         if(!PartyGameRotation.IsComplete)
         {
-            loading=true;if(actionButton!=null)actionButton.interactable=false;
-            if(!PartyGameRotation.StartRandom(network,out string error)){loading=false;Debug.LogError("[Ranking 다음 게임] "+error);}
+            loading=true;travelError=null;if(actionButton!=null)actionButton.interactable=false;
+            if(!PartyGameRotation.StartRandom(network,out string error, reason=>{if(this!=null){loading=false;travelError=reason;Debug.LogWarning(reason);}})){loading=false;travelError=error;Debug.LogError("[Ranking 다음 게임] "+error);}
             return;
         }
         if (string.IsNullOrWhiteSpace(returnSceneName) || !Application.CanStreamedLevelBeLoaded(returnSceneName))
@@ -133,7 +152,11 @@ public class RankingUI : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (ranking != null && ranking.ScoreList != null) ranking.ScoreList.OnListChanged -= OnScoreChanged;
+        if (ranking != null && ranking.ScoreList != null)
+        {
+            ranking.ScoreList.OnListChanged -= OnScoreChanged;
+            ranking.RoundScoreList.OnListChanged -= OnScoreChanged;
+        }
         if (network != null && network.SceneManager != null) network.SceneManager.OnLoadEventCompleted -= OnLoadCompleted;
     }
 }
