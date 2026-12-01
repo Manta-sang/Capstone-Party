@@ -21,6 +21,7 @@ public sealed class PartyTicketTravel : MonoBehaviour {
  void Begin(){DontDestroyOnLoad(gameObject);positions=new Vector2[tickets.Length];rotations=new Quaternion[tickets.Length];scales=new Vector3[tickets.Length];for(int i=0;i<tickets.Length;i++){positions[i]=tickets[i].anchoredPosition;rotations[i]=tickets[i].localRotation;scales[i]=tickets[i].localScale;}SceneManager.sceneLoaded+=Loaded;StartCoroutine(Animate(false));}
  static float Ease(float x){x=Mathf.Clamp01(x);return x*x*x*(x*(x*6-15)+10);}
  IEnumerator Animate(bool reverse){
+  TicketTransitionAudio.Play(gameObject,reverse,duration);
   var random=new System.Random(7301);var delays=new float[tickets.Length];var durations=new float[tickets.Length];var arcs=new float[tickets.Length];
   for(int i=0;i<tickets.Length;i++){delays[i]=(float)random.NextDouble()*.95f;durations[i]=.85f+(float)random.NextDouble()*.45f;arcs[i]=((float)random.NextDouble()-.5f)*520;}
   if(reverse)revealing=true;float time=0;while(time<duration){if(reverse)revealElapsed=time;for(int i=0;i<tickets.Length;i++){float t=Mathf.Clamp01((time-delays[i])/durations[i]);float e=reverse?Ease(t):1-Ease(t);tickets[i].anchoredPosition=positions[i]+new Vector2(-3400*e,arcs[i]*e+Mathf.Sin(t*Mathf.PI)*arcs[i]*.45f);tickets[i].localRotation=rotations[i]*Quaternion.Euler(0,0,e*Mathf.Sign(arcs[i])*24);tickets[i].localScale=scales[i]*Mathf.Lerp(1,.92f,e);}time+=Time.unscaledDeltaTime;yield return null;}

@@ -42,6 +42,7 @@ namespace BlockFall
         BlockFallCellArea[] cellAreas;
         bool spawned, sentReady, unlocked;
         public bool HasRoundStarted => unlocked;
+        public bool HasRoundEnded => IsSpawned && ended.Value;
         public float CountdownRemaining => !IsSpawned||begins.Value<0?0:Mathf.Max(0,(float)(begins.Value-NetworkManager.ServerTime.Time));
         int playersAtStart;
         float deadline;

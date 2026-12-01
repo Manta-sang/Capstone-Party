@@ -24,6 +24,7 @@ public sealed class TicketSweepTransition : MonoBehaviour
     IEnumerator Sequence(string scene)
     {
         veil.blocksRaycasts=true;veil.alpha=1;
+        TicketTransitionAudio.Play(gameObject, false, scatterDuration);
         var positions=new Vector2[tickets.Length];
         var angles=new float[tickets.Length];
         var scales=new Vector3[tickets.Length];
@@ -60,6 +61,7 @@ public sealed class TicketSweepTransition : MonoBehaviour
         Vector2 focus=selectedTicket.anchoredPosition;
         float angle=Mathf.DeltaAngle(0,selectedTicket.localEulerAngles.z),size=selectedTicket.localScale.x;
         target.SetParent(pile,false);target.anchoredPosition=focus;target.localRotation=Quaternion.Euler(0,0,angle);target.localScale=Vector3.one*size;target.SetAsLastSibling();
+        TicketTransitionAudio.Play(gameObject, true, zoomDuration);
         // Keep the printed boarding pass visible, concealing the form until close-up.
         time=0;
         while(time<zoomDuration){

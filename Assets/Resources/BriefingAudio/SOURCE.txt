@@ -1,0 +1,6 @@
+Bossa Nova by Joth
+https://opengameart.org/content/bossa-nova
+License: CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+Edited: first two bars (129 BPM) time-stretched with pitch preserved to 96 BPM / 5 seconds; 8 ms attack and 80 ms ending fade.
+Used only in GameBriefing. Countdown and playback share the server deadline.

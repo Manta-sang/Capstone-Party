@@ -1,0 +1,18 @@
+Determination by artisticdude
+https://opengameart.org/content/determination
+https://opengameart.org/sites/default/files/determination.mp3
+License: CC0 1.0 Universal
+
+Empty Stretch by Zane Little Music
+https://opengameart.org/content/empty-stretch
+https://opengameart.org/sites/default/files/empty_stretch_1.mp3
+License: CC0 1.0 Universal
+
+https://creativecommons.org/publicdomain/zero/1.0/
+Edits: loudness normalized to -16 LUFS, true peak -2 dBTP; encoded stereo 44.1 kHz Vorbis q5. Full music retained.
+
+Flowerbed Fields [Loop] by Zane Little Music
+https://opengameart.org/content/flowerbed-fields-loop
+https://opengameart.org/sites/default/files/flowerbed_fields.ogg
+License: CC0 1.0 Universal. Original loopable OGG retained without editing.
+Assigned to the existing TileFlip TF_GameSound BGM source (volume 0.36, 0.5 s fade-in, 1 s fade-out).

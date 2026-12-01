@@ -8149,11 +8149,11 @@ AudioSource:
   m_Enabled: 1
   serializedVersion: 4
   OutputAudioMixerGroup: {fileID: 0}
-  m_audioClip: {fileID: 0}
+  m_audioClip: {fileID: 8300000, guid: 7de4f734624943d6bec1809fab6891f4, type: 3}
   m_PlayOnAwake: 0
-  m_Volume: 1
+  m_Volume: 0.5
   m_Pitch: 1
-  Loop: 0
+  Loop: 1
   Mute: 0
   Spatialize: 0
   SpatializePostEffects: 0
@@ -8248,11 +8248,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   bgmSource: {fileID: 1899639671}
-  bgmVolume: 0.4
+  bgmVolume: 0.5
   bgmFadeInTime: 0.5
   bgmFadeOutTime: 1
   paintClip: {fileID: 8300000, guid: 625ad317b451ec147984e94636d712a6, type: 3}
-  paintVolume: 0.6
+  paintVolume: 0.25
   paintPitchVariation: 0.1
   paintSoundMinInterval: 0.05
   endClip: {fileID: 0}

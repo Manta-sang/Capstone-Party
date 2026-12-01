@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -73,6 +73,7 @@ public sealed class QteSceneController : MonoBehaviour
     private Animator activeAnimator;
     private Camera raceCamera;
     private QteSequenceHud sequenceHud;
+    private QteRaceVfx raceVfx;
     private string developerStatus="QTE 준비 중";
     private AudioSource whistleSource, musicSource;
     private AudioClip[] runningFootsteps = Array.Empty<AudioClip>();
@@ -123,6 +124,7 @@ public sealed class QteSceneController : MonoBehaviour
         SetSceneSpectatorsIdle();
         AddAudienceFillLights();
         sequenceHud=FindObjectOfType<QteSequenceHud>();
+        raceVfx = gameObject.AddComponent<QteRaceVfx>();
         whistleSource = gameObject.AddComponent<AudioSource>();
         whistleSource.playOnAwake = false;
         whistleSource.spatialBlend = 0;
@@ -252,6 +254,7 @@ public sealed class QteSceneController : MonoBehaviour
         if (queuedJump && distanceAlongTrack >= queuedJumpAt)
         {
             queuedJump = false; jumping = true; jumpStartedAt = Time.time; PlayQteSfx(jumpTakeoffClip, .42f);
+            if (raceVfx != null) raceVfx.Jump(activePlayer.transform.position);
             PulseCameraShake(.07f,.16f);
             if(activeAnimator!=null&&activeAnimator.parameters.Any(p=>p.name=="doJump"&&p.type==AnimatorControllerParameterType.Trigger))activeAnimator.SetTrigger("doJump");
         }
@@ -339,6 +342,7 @@ public sealed class QteSceneController : MonoBehaviour
             activeAnimator.speed=clipLength/Mathf.Max(.05f,failStopDuration*.64f);
         }
         TriggerAnimator("fall");
+        if (raceVfx != null && activePlayer != null) raceVfx.Hit(activePlayer.transform.position, activePlayer.transform.forward);
         PlayQteSfx(hurdleMetalClip, .48f);
         PlayQteSfx(hurdleWoodClip, .26f);
         PlayQteSfx(playerFallClip, .58f);
@@ -391,6 +395,7 @@ public sealed class QteSceneController : MonoBehaviour
         if (Time.time - jumpStartedAt < .8f)return;
         jumping=false;
         PlayQteSfx(jumpLandingClip, .46f);
+        if (raceVfx != null && activePlayer != null) { Vector3 feet = activePlayer.transform.position; feet.y = TrackPosition(0, 0).y; raceVfx.Land(feet); }
         PulseCameraShake(.12f,.2f);
     }
     private void PrepareNextHurdle()
@@ -534,6 +539,7 @@ public sealed class QteSceneController : MonoBehaviour
         localFinished = true;
         SetWalking(false);
         PlayFinishAudio();
+        if (raceVfx != null && activePlayer != null) raceVfx.Finish(activePlayer.transform.position, activePlayer.transform.right);
     }
     private void OnFinishConfirmedReceived(ulong sender, FastBufferReader reader)
     {
@@ -565,6 +571,8 @@ public sealed class QteSceneController : MonoBehaviour
 
     private void LateUpdate()
     {
+        bool vfxRunning = gameStarted && activePlayer != null && !localFinished && !roundEnding && Time.unscaledTime >= stunUntil;
+        if (raceVfx != null) raceVfx.SetRunner(activePlayer != null ? activePlayer.transform : null, raceCamera, vfxRunning, Time.time < speedBoostUntil, jumping);
         if (raceCamera != null)
         {
             bool running=gameStarted&&activePlayer!=null&&!localFinished&&Time.unscaledTime>=stunUntil;

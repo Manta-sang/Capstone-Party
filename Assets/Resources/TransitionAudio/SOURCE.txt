@@ -1,0 +1,6 @@
+Book flip sounds by Kenney, RPG Audio (CC0 1.0).
+Original: https://kenney.nl/assets/rpg-audio
+Download mirror: https://opengameart.org/sites/default/files/RPGsounds_Kenney.zip
+bookFlip1-3.ogg converted to mono 44.1 kHz PCM WAV with 4 ms attack fade.
+
+PaperCover.wav (1.85 s) and PaperReveal.wav (1.65 s): layered edits of bookFlip1-3 by Kenney. Softened rustle layers, staggered onsets, stereo panning, pitch variation, 120 ms tail fade. Same CC0 source.

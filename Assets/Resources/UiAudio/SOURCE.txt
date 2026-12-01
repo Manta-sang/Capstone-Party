@@ -1,0 +1,4 @@
+ButtonClick.wav: click_001.wav from Interface Sounds 1.0 by Kenney.
+https://kenney.nl/assets/interface-sounds
+License: CC0 1.0 Universal; see LICENSE.txt.
+Shared button click sound across scenes. Uses the existing project asset without editing the waveform.
