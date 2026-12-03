@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using Unity.Netcode;
@@ -57,7 +57,7 @@ public class RankingUI : MonoBehaviour
             musicSource = gameObject.AddComponent<AudioSource>();
             musicSource.playOnAwake = false;
             musicSource.spatialBlend = 0;
-            musicSource.loop = true;
+            musicSource.loop = false;
             musicSource.volume = musicVolume;
             musicSource.clip = intermissionMusic;
             musicSource.Play();

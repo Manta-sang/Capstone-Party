@@ -46,7 +46,7 @@ public sealed class SelectedGameMusic : MonoBehaviour
         source.spatialBlend = 0;
         source.priority = 160;
         source.volume = 0;
-        string music = gameObject.scene.name == "BlockFall" ? "Determination" : "EmptyStretch";
+        string music = gameObject.scene.name == "BlockFall" ? "Determination" : "Four Beers Polka";
         source.clip = Resources.Load<AudioClip>("MiniGameAudio/" + music);
         if (source.clip == null) Debug.LogError("[SelectedGameMusic] Missing music: " + music, this);
         else source.clip.LoadAudioData();
