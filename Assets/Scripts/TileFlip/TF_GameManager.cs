@@ -55,6 +55,10 @@ public class TF_GameManager : NetworkBehaviour
     [SerializeField] private float gameDuration = 60f;
     [Tooltip("종료 시각이 지난 뒤에도 이 시간(초)만큼은 서버가 칠하기 보고를 받아 준다. 종료 직전에 칠한 타일의 보고가 네트워크 지연으로 늦게 도착해도 반영되게 한다. 이 시간이 지나면 종료가 확정된다 (보통 참가자의 핑보다 조금 크게)")]
     [SerializeField, Min(0f)] private float paintEndGrace = 0.3f;
+    [Tooltip("서버가 보는 다른 참가자의 위치는 네트워크 지연만큼 늦다. 칠하기 보고가 먼저 도착해서 아직 타일에 닿지 않은 것으로 보일 때, 이 시간(초) 동안 기다리며 다시 확인한다. 이 안에 닿으면 확정하고, 끝까지 안 닿으면 거부한다. 0이면 기다리지 않고 바로 거부한다")]
+    [SerializeField, Min(0f)] private float paintValidationWait = 0.5f;
+    [Tooltip("켜면 서버가 칠하기를 확정/대기/거부한 기록과 거부 이유를 Console에 남긴다 (원인 찾기용. 평소에는 끈다. 호스트의 Console에 나온다)")]
+    [SerializeField] private bool debugPaintLog = false;
     [Tooltip("이 시간(초) 안에 모두 준비되지 않으면 입장 실패로 처리")]
     [SerializeField] private float readyTimeout = 30f;
     [Tooltip("이 씬에서 NetworkManager를 직접 시작해 테스트할 때만 켠다 (씬 전환 이벤트가 없어서 시작 신호를 직접 준다)")]
@@ -106,6 +110,11 @@ public class TF_GameManager : NetworkBehaviour
     private readonly Dictionary<ulong, Queue<PaintPose>> paintHistory = new Dictionary<ulong, Queue<PaintPose>>();
     private readonly Dictionary<ulong, double> paintWindow = new Dictionary<ulong, double>();
     private readonly Dictionary<ulong, int> paintRequests = new Dictionary<ulong, int>();
+
+    // 검사 결과: Ok면 확정, NotTouching이면 위치가 아직 닿지 않은 것으로 보인다 (지연일 수 있어 잠깐 기다린다)
+    private enum PaintCheck { Ok, NoPlayer, NoTile, Disabled, KnockedBack, NotTouching }
+    private struct PendingPaint { public ulong id; public int tileIndex; public int slot; public double deadline; }
+    private readonly List<PendingPaint> pendingPaints = new List<PendingPaint>();
     private int localSlot = -1; // 이 컴퓨터의 내 플레이어 자리 번호
     private NetworkObject localPlayerObject; // 이 컴퓨터의 내 플레이어
 
@@ -264,7 +273,10 @@ public class TF_GameManager : NetworkBehaviour
             Transform point = spawnPoints[order[slot]];
 
             GameObject instance = Instantiate(characterPrefabs[character], point.position, point.rotation);
-            instance.GetComponent<NetworkObject>().SpawnAsPlayerObject(id, true);
+            NetworkObject spawned = instance.GetComponent<NetworkObject>();
+            spawned.SpawnAsPlayerObject(id, true);
+            PlacePlayerClientRpc(spawned.NetworkObjectId, point.position, point.rotation,
+                                 new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { id } } });
 
             slotOfClient[id] = slot; // 칠하기 보고를 받으면 보낸 사람의 자리를 이 표로 알아낸다
 
@@ -273,6 +285,31 @@ public class TF_GameManager : NetworkBehaviour
 
         expectedPlayersNet.Value = clients.Length;
         entryDeadline = Time.realtimeSinceStartup + readyTimeout;
+    }
+
+    // 소유자의 컴퓨터에서 캐릭터를 시작 위치에 직접 놓는다.
+    // 위치를 소유자가 정하는 방식(ClientNetworkTransform)에서는 서버가 정해 준 시작 위치가 소유자의 캐릭터에 적용되지 않고
+    // 월드 원점에서 시작하는 경우가 있어서, 스폰 직후 소유자에게 위치를 한 번 더 알려 준다. (소유자가 놓으면 다른 참가자에게도 그 위치가 전달된다)
+    [ClientRpc]
+    private void PlacePlayerClientRpc(ulong objectId, Vector3 position, Quaternion rotation, ClientRpcParams rpcParams = default)
+    {
+        if (!NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(objectId, out NetworkObject player)) return;
+        if (!player.IsOwner) return;
+
+        Rigidbody body = player.GetComponent<Rigidbody>();
+        if (body != null && !body.isKinematic)
+        {
+            body.velocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+
+        player.transform.SetPositionAndRotation(position, rotation);
+        if (body != null)
+        {
+            body.position = position;
+            body.rotation = rotation;
+        }
+        Physics.SyncTransforms();
     }
 
     private void Fail(string reason)
@@ -305,6 +342,7 @@ public class TF_GameManager : NetworkBehaviour
         if (IsServer)
         {
             RecordPaintPositions();
+            ProcessPendingPaints();
             if (beginRequested && !entryBegun)
             {
                 beginRequested = false;
@@ -481,33 +519,105 @@ public class TF_GameManager : NetworkBehaviour
         }
     }
 
+    // 서버가 칠하기 보고를 검사한다. 보고한 참가자의 몸이 서버가 보는 위치에서 그 타일에 닿아 있어야 확정한다.
+    // 다만 서버가 보는 다른 참가자의 위치는 네트워크 지연만큼 늦어서, 보고가 위치보다 먼저 도착할 수 있다.
+    // 그래서 위치 때문에 통과하지 못한 보고는 바로 거부하지 않고 paintValidationWait 동안 다시 확인한다.
     private void ValidatePaint(ulong id, int tileIndex, int slot)
     {
         if (!IsSpawned || !IsServer || grid == null) return;
-        var player = NetworkManager.SpawnManager.GetPlayerNetworkObject(id);
         double now = NetworkManager.ServerTime.Time;
         if (!paintWindow.TryGetValue(id, out double window) || now - window >= .25)
         { paintWindow[id] = now; paintRequests[id] = 0; }
         paintRequests[id]++;
-        if (paintRequests[id] > 16) return;
-        bool valid = player != null && paintRequests[id] <= 16 && grid.TryGetTileBounds(tileIndex, out var tileBounds);
-        var movement = player != null ? player.GetComponent<PlayerMovement>() : null;
-        var interaction = player != null ? player.GetComponent<PlayerInteraction>() : null;
-        valid &= movement != null && movement.enabled && interaction != null && !interaction.ServerKnockedBack;
-        bool touching = false;
-        if (valid)
+        if (paintRequests[id] > 16)
         {
-            grid.TryGetTileBounds(tileIndex, out tileBounds);
-            // A small contact tolerance and the last 0.5s of server-observed poses tolerate delayed reports.
-            tileBounds.Expand(new Vector3(.12f, .20f, .12f));
-            var body = player.GetComponent<Collider>();
-            touching = body != null && body.enabled && tileBounds.Intersects(body.bounds);
-            if (!touching && paintHistory.TryGetValue(id, out var history))
-                foreach (var pose in history) if (now - pose.time <= .5 && tileBounds.Intersects(pose.bounds)) { touching = true; break; }
+            PaintLog($"서버 무시(보고가 너무 많음): 보낸 사람 {id}, 타일 {tileIndex}");
+            return;
         }
-        if (valid && touching) { ServerApplyPaint(tileIndex, slot); return; }
+
+        PaintCheck check = CheckPaint(id, tileIndex, now);
+        if (check == PaintCheck.Ok)
+        {
+            PaintLog($"서버 확정: 보낸 사람 {id}, 타일 {tileIndex}, 자리 {slot}");
+            ServerApplyPaint(tileIndex, slot);
+            return;
+        }
+
+        if (check == PaintCheck.NotTouching && paintValidationWait > 0f)
+        {
+            pendingPaints.Add(new PendingPaint { id = id, tileIndex = tileIndex, slot = slot, deadline = now + paintValidationWait });
+            PaintLog($"서버 대기(아직 타일에 닿지 않은 것으로 보임): 보낸 사람 {id}, 타일 {tileIndex}");
+            return;
+        }
+
+        RejectPaint(id, tileIndex, check);
+    }
+
+    // 대기 중인 보고를 매 프레임 다시 확인한다. 닿으면 확정하고, 시간이 다 되거나 다른 이유로 안 되면 거부한다 (들어온 순서대로 처리)
+    private void ProcessPendingPaints()
+    {
+        if (pendingPaints.Count == 0) return;
+
+        double now = NetworkManager.ServerTime.Time;
+        int i = 0;
+        while (i < pendingPaints.Count)
+        {
+            PendingPaint pending = pendingPaints[i];
+            PaintCheck check = CheckPaint(pending.id, pending.tileIndex, now);
+
+            if (check == PaintCheck.Ok)
+            {
+                pendingPaints.RemoveAt(i);
+                PaintLog($"서버 확정(기다린 뒤 닿음): 보낸 사람 {pending.id}, 타일 {pending.tileIndex}, 자리 {pending.slot}");
+                ServerApplyPaint(pending.tileIndex, pending.slot);
+            }
+            else if (check != PaintCheck.NotTouching || now >= pending.deadline)
+            {
+                pendingPaints.RemoveAt(i);
+                RejectPaint(pending.id, pending.tileIndex, check);
+            }
+            else
+            {
+                i++;
+            }
+        }
+    }
+
+    // 지금 서버가 보는 상태에서 이 참가자가 이 타일을 칠할 수 있는지 검사한다
+    private PaintCheck CheckPaint(ulong id, int tileIndex, double now)
+    {
+        var player = NetworkManager.SpawnManager.GetPlayerNetworkObject(id);
+        if (player == null) return PaintCheck.NoPlayer;
+        if (!grid.TryGetTileBounds(tileIndex, out Bounds tileBounds)) return PaintCheck.NoTile;
+
+        var movement = player.GetComponent<PlayerMovement>();
+        var interaction = player.GetComponent<PlayerInteraction>();
+        if (movement == null || !movement.enabled || interaction == null) return PaintCheck.Disabled;
+        if (interaction.ServerKnockedBack) return PaintCheck.KnockedBack;
+
+        // 작은 접촉 오차와, 서버가 관찰한 최근 0.5초의 위치로 늦게 도착한 보고를 허용한다
+        tileBounds.Expand(new Vector3(.12f, .20f, .12f));
+        var body = player.GetComponent<Collider>();
+        if (body != null && body.enabled && tileBounds.Intersects(body.bounds)) return PaintCheck.Ok;
+        if (paintHistory.TryGetValue(id, out var history))
+        {
+            foreach (var pose in history)
+                if (now - pose.time <= .5 && tileBounds.Intersects(pose.bounds)) return PaintCheck.Ok;
+        }
+        return PaintCheck.NotTouching;
+    }
+
+    // 거부한다: 보낸 참가자에게 서버가 아는 타일 주인을 알려서, 예측으로 칠했던 색을 되돌린다 (호스트 자신의 보고는 되돌릴 것이 없다)
+    private void RejectPaint(ulong id, int tileIndex, PaintCheck reason)
+    {
+        PaintLog($"서버 거부({reason}): 보낸 사람 {id}, 타일 {tileIndex}");
         if (id != NetworkManager.ServerClientId)
             RejectPaintClientRpc(tileIndex, grid.GetTileOwner(tileIndex), new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { id } } });
+    }
+
+    private void PaintLog(string message)
+    {
+        if (debugPaintLog) Debug.Log($"[TF 칠하기] {message}");
     }
 
     [ClientRpc]
