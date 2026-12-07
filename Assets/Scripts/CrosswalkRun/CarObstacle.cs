@@ -33,6 +33,30 @@ namespace CrosswalkRun
         private bool hornPlayed;
         private float nextHornCheck;
         private float timer = 0f;
+        private readonly RaycastHit[] sweptHits = new RaycastHit[64];
+        private readonly Collider[] contacts = new Collider[64];
+
+        // Remote players are kinematic on the host, so collision callbacks alone
+        // cannot cover every pair. Sweep the car's path on the authoritative host.
+        private void CheckVehiclePath(Vector3 displacement)
+        {
+            var network = Unity.Netcode.NetworkManager.Singleton;
+            if (network != null && network.IsListening && !network.IsServer) return;
+            if (vehicleCollider == null || !vehicleCollider.enabled) return;
+            Physics.SyncTransforms();
+            Bounds bounds = vehicleCollider.bounds;
+            int count = Physics.OverlapBoxNonAlloc(bounds.center, bounds.extents, contacts,
+                Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; i++)
+                if (contacts[i].GetComponentInParent<IKillable>() != null)
+                    HandleHit(contacts[i].gameObject, bounds.center);
+            if (displacement.sqrMagnitude < .000001f) return;
+            count = Physics.BoxCastNonAlloc(bounds.center, bounds.extents, displacement.normalized,
+                sweptHits, Quaternion.identity, displacement.magnitude, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; i++)
+                if (sweptHits[i].collider.GetComponentInParent<IKillable>() != null)
+                    HandleHit(sweptHits[i].collider.gameObject, sweptHits[i].point);
+        }
 
         private void Awake()
         {
@@ -101,7 +125,9 @@ namespace CrosswalkRun
             CheckHorn();
 
             // 지정된 방향과 속도로 이동
-            transform.Translate(moveDirection * (speed * Time.deltaTime), Space.World);
+            Vector3 displacement = moveDirection * (speed * Time.deltaTime);
+            CheckVehiclePath(displacement);
+            transform.Translate(displacement, Space.World);
 
             // 일정 시간 후 자동 삭제
             timer += Time.deltaTime;
@@ -123,6 +149,8 @@ namespace CrosswalkRun
 
         private void HandleHit(GameObject target, Vector3 hitPoint)
         {
+            var network = Unity.Netcode.NetworkManager.Singleton;
+            if (network != null && network.IsListening && !network.IsServer) return;
             // 1. IKillable 인터페이스를 통한 탈락 처리
             IKillable killable = target.GetComponent<IKillable>() ?? target.GetComponentInParent<IKillable>();
             if (killable != null && !killable.IsDead)

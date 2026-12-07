@@ -24,7 +24,6 @@ public class PlayerInteraction : NetworkBehaviour
 
     private float lastPushTime = -100f;
     private readonly HashSet<ulong> pushedPlayers = new HashSet<ulong>();
-    private readonly Collider[] pushHits = new Collider[64];
     private double lastServerPushTime = double.NegativeInfinity;
     private double serverKnockbackUntil;
     private double serverPushImmuneUntil;
@@ -68,19 +67,18 @@ public class PlayerInteraction : NetworkBehaviour
         double now = NetworkManager.ServerTime.Time;
         if (now - lastServerPushTime < Mathf.Max(0, pushCooldown)) return;
         lastServerPushTime = now;
-        int count = Physics.OverlapSphereNonAlloc(transform.position, Mathf.Max(0, pushRadius) + .35f, pushHits, ~0, QueryTriggerInteraction.Ignore);
         pushedPlayers.Clear();
-        for (int i = 0; i < count; i++)
+        foreach (var target in NetworkManager.SpawnManager.SpawnedObjects.Values)
         {
-            var target = pushHits[i].GetComponentInParent<NetworkObject>();
             if (target == null || target == NetworkObject || !target.IsSpawned || !target.IsPlayerObject || target.gameObject.scene != gameObject.scene || !pushedPlayers.Add(target.NetworkObjectId)) continue;
             var targetInteraction = target.GetComponent<PlayerInteraction>();
             var targetMovement = target.GetComponent<PlayerMovement>();
             if (targetInteraction == null || !targetInteraction.enabled || targetMovement == null || !targetMovement.enabled) continue;
             if (now < targetInteraction.serverPushImmuneUntil) continue;
             Vector3 direction = target.transform.position - transform.position;
-            if (direction.sqrMagnitude > Mathf.Pow(Mathf.Max(0, pushRadius) + .35f, 2)) continue;
+            if (Mathf.Abs(direction.y) > 2f) continue;
             direction.y = 0;
+            if (direction.sqrMagnitude > Mathf.Pow(Mathf.Max(0, pushRadius) + .35f, 2)) continue;
             if (direction.sqrMagnitude < .0001f) direction = transform.forward;
             targetInteraction.serverKnockbackUntil = now + Mathf.Max(.02f, targetInteraction.stunDuration);
             targetInteraction.serverPushImmuneUntil = now + Mathf.Max(0, targetInteraction.pushImmunityDuration);
