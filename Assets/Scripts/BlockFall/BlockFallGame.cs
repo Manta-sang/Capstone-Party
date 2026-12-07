@@ -74,7 +74,11 @@ namespace BlockFall
             {
                 var old=NetworkManager.SpawnManager.GetPlayerNetworkObject(id);
                 if(old!=null) old.Despawn(true);
-                var p=Instantiate(characters[i%characters.Length],starts[i].position,starts[i].rotation);
+                Bounds floor=new Bounds(cellAreas[0].center,cellAreas[0].size);
+                foreach(var area in cellAreas)floor.Encapsulate(new Bounds(area.center,area.size));
+                Vector3 surface=PartyCornerSpawn.Corner(floor,i,2f);
+                var p=Instantiate(characters[i%characters.Length],surface,Quaternion.identity);
+                PartyCornerSpawn.Place(p,surface,floor.center);
                 p.GetComponent<NetworkObject>().SpawnAsPlayerObject(id,true);
                 alive.Add(id); playerColliders[id]=p.GetComponentsInChildren<Collider>(); i++;
             }

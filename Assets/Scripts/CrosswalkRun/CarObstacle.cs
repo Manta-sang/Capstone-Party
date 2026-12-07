@@ -33,6 +33,9 @@ namespace CrosswalkRun
         private bool hornPlayed;
         private float nextHornCheck;
         private float timer = 0f;
+        private double sharedBirth=-1;
+        private Vector3 sharedOrigin;
+        public void SetSharedClock(double birth){sharedBirth=birth;sharedOrigin=transform.position;}
         private readonly RaycastHit[] sweptHits = new RaycastHit[64];
         private readonly Collider[] contacts = new Collider[64];
 
@@ -41,22 +44,26 @@ namespace CrosswalkRun
         private void CheckVehiclePath(Vector3 displacement)
         {
             var network = Unity.Netcode.NetworkManager.Singleton;
-            if (network != null && network.IsListening && !network.IsServer) return;
             if (vehicleCollider == null || !vehicleCollider.enabled) return;
             Physics.SyncTransforms();
             Bounds bounds = vehicleCollider.bounds;
-            int count = Physics.OverlapBoxNonAlloc(bounds.center, bounds.extents, contacts,
-                Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+            var box=vehicleCollider as BoxCollider;
+            Vector3 center=box!=null?box.transform.TransformPoint(box.center):bounds.center;
+            Vector3 half=box!=null?Vector3.Scale(box.size,Abs(box.transform.lossyScale))*.5f:bounds.extents;
+            Quaternion rotation=box!=null?box.transform.rotation:Quaternion.identity;
+            int count = Physics.OverlapBoxNonAlloc(center, half, contacts,
+                rotation, ~0, QueryTriggerInteraction.Collide);
             for (int i = 0; i < count; i++)
                 if (contacts[i].GetComponentInParent<IKillable>() != null)
                     HandleHit(contacts[i].gameObject, bounds.center);
             if (displacement.sqrMagnitude < .000001f) return;
-            count = Physics.BoxCastNonAlloc(bounds.center, bounds.extents, displacement.normalized,
-                sweptHits, Quaternion.identity, displacement.magnitude, ~0, QueryTriggerInteraction.Collide);
+            count = Physics.BoxCastNonAlloc(center, half, displacement.normalized,
+                sweptHits, rotation, displacement.magnitude, ~0, QueryTriggerInteraction.Collide);
             for (int i = 0; i < count; i++)
                 if (sweptHits[i].collider.GetComponentInParent<IKillable>() != null)
                     HandleHit(sweptHits[i].collider.gameObject, sweptHits[i].point);
         }
+        private static Vector3 Abs(Vector3 v)=>new Vector3(Mathf.Abs(v.x),Mathf.Abs(v.y),Mathf.Abs(v.z));
 
         private void Awake()
         {
@@ -126,6 +133,14 @@ namespace CrosswalkRun
 
             // 지정된 방향과 속도로 이동
             Vector3 displacement = moveDirection * (speed * Time.deltaTime);
+            if(sharedBirth>=0){
+                float age=Mathf.Max(0,(float)(Unity.Netcode.NetworkManager.Singleton.ServerTime.Time-sharedBirth));
+                if(age>=lifeTime){Destroy(gameObject);return;}
+                Vector3 desired=sharedOrigin+moveDirection*(speed*age);
+                // A late spawn must not sweep the entire historical lane through players.
+                if(timer==0){transform.position=desired;displacement=Vector3.zero;}
+                else displacement=desired-transform.position;
+            }
             CheckVehiclePath(displacement);
             transform.Translate(displacement, Space.World);
 
@@ -150,7 +165,13 @@ namespace CrosswalkRun
         private void HandleHit(GameObject target, Vector3 hitPoint)
         {
             var network = Unity.Netcode.NetworkManager.Singleton;
-            if (network != null && network.IsListening && !network.IsServer) return;
+            if(network!=null && network.IsListening){
+                var owner=target.GetComponentInParent<Unity.Netcode.NetworkObject>();
+                if(owner==null || !owner.IsOwner)return;
+                var player=owner.GetComponent<CrosswalkPlayer>();
+                if(player!=null)CrosswalkNetworkEntry.Instance?.ReportLocalCarHit(player);
+                return;
+            }
             // 1. IKillable 인터페이스를 통한 탈락 처리
             IKillable killable = target.GetComponent<IKillable>() ?? target.GetComponentInParent<IKillable>();
             if (killable != null && !killable.IsDead)

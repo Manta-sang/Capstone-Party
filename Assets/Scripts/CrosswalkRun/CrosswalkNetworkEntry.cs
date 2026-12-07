@@ -59,6 +59,9 @@ namespace CrosswalkRun
         private bool failed;
         private double startsAt = -1;
         public bool HasRoundStarted => started;
+        public double RoundStartTime => startsAt;
+        public int RoundSeed => entryToken;
+        private const string CarHitMessage = "Crosswalk.Car.OwnerHit.V1";
         public float CountdownRemaining => startsAt<0||network==null?0:Mathf.Max(0,(float)(startsAt-network.ServerTime.Time));
         private float readyDeadline;
         private PrefabRoadManager roadManager;
@@ -82,6 +85,7 @@ namespace CrosswalkRun
             messages.RegisterNamedMessageHandler(ReadyMessage, OnReadyReceived);
             messages.RegisterNamedMessageHandler(StartMessage, OnStartReceived);
             messages.RegisterNamedMessageHandler(ResultMessage, OnResultReceived);
+            messages.RegisterNamedMessageHandler(CarHitMessage, OnCarHit);
         }
 
         // 호스트만 생성합니다. 로딩 실패자가 있으면 일부 인원만으로 조용히 시작하지 않습니다.
@@ -125,6 +129,11 @@ namespace CrosswalkRun
                 ulong id = clients[slot];
                 int character = (int)(id % (ulong)characterPrefabs.Length);
                 var instance = Instantiate(characterPrefabs[character], spawnPoints[slot].position, spawnPoints[slot].rotation);
+                Bounds floor=PartyCornerSpawn.FloorBounds(gameObject.scene,"Sidewalk_Surface");
+                // Keep all four corners visible in the initial camera and inside the safe sidewalk.
+                floor.size=new Vector3(Mathf.Min(floor.size.x,18),floor.size.y,floor.size.z);
+                floor=PartyCornerSpawn.VisibleFloor(floor,scrollCamera!=null?scrollCamera.GetComponent<Camera>():Camera.main);
+                PartyCornerSpawn.Place(instance,PartyCornerSpawn.Corner(floor,slot,1f),floor.center+Vector3.forward*20);
                 var player = instance.GetComponent<NetworkObject>();
                 player.SpawnAsPlayerObject(id, true);
                 owners.Add(id);
@@ -279,6 +288,23 @@ namespace CrosswalkRun
         }
 
         // 호스트가 이번 라운드의 참가자만 한 번 탈락시키고 전체 결과를 전송합니다.
+        public void ReportLocalCarHit(CrosswalkPlayer player)
+        {
+            var obj=player.GetComponent<NetworkObject>();
+            if(!started || obj==null || !obj.IsOwner || player.IsDead)return;
+            if(network.IsServer){ConfirmElimination(player,"Car Collision");return;}
+            using(var writer=new FastBufferWriter(16,Allocator.Temp)){
+                writer.WriteValueSafe(entryToken);writer.WriteValueSafe(obj.NetworkObjectId);
+                messages.SendNamedMessage(CarHitMessage,NetworkManager.ServerClientId,writer,NetworkDelivery.ReliableSequenced);
+            }
+        }
+        private void OnCarHit(ulong sender,FastBufferReader reader)
+        {
+            if(!network.IsServer || !started || returning)return;
+            reader.ReadValueSafe(out int token);reader.ReadValueSafe(out ulong id);
+            if(token!=entryToken || !objectIds.Contains(id) || !network.SpawnManager.SpawnedObjects.TryGetValue(id,out var obj) || obj.OwnerClientId!=sender)return;
+            ConfirmElimination(obj.GetComponent<CrosswalkPlayer>(),"Car Collision");
+        }
         internal void ConfirmElimination(CrosswalkPlayer player, string reason)
         {
             if (!network.IsServer || !started || returning || !gameManager.IsGameActive || player == null) return;
@@ -400,6 +426,7 @@ namespace CrosswalkRun
             messages.UnregisterNamedMessageHandler(ReadyMessage);
             messages.UnregisterNamedMessageHandler(StartMessage);
             messages.UnregisterNamedMessageHandler(ResultMessage);
+            messages.UnregisterNamedMessageHandler(CarHitMessage);
         }
     }
 }

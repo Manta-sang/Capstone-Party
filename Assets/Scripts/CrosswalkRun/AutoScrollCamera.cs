@@ -32,6 +32,7 @@ namespace CrosswalkRun
         private float currentSpeed;
         private float elapsedTime = 0f;
         private bool isScrolling = false;
+        private Vector3 initialPosition;
 
         public float CurrentSpeed => currentSpeed;
         public float InitialSpeed => initialSpeed;
@@ -39,10 +40,12 @@ namespace CrosswalkRun
         public float StartDelay => startDelay;
         public float ElapsedTime => elapsedTime;
         public float DifficultyMultiplier => Mathf.Max(1.0f, currentSpeed / Mathf.Max(0.1f, initialSpeed));
+        public float DifficultyAtElapsed(float seconds) => Mathf.Max(1f,Mathf.Min(maxSpeed,initialSpeed+speedIncreasePerSecond*Mathf.Max(0,seconds))/Mathf.Max(.1f,initialSpeed));
 
         private void Awake()
         {
             cam = GetComponent<Camera>();
+            initialPosition = transform.position;
         }
 
         private void Start()
@@ -67,6 +70,16 @@ namespace CrosswalkRun
         private void Update()
         {
             if (!isScrolling) return;
+            var net=NetworkManager.Singleton;
+            var entry=CrosswalkNetworkEntry.Instance;
+            if(net!=null && net.IsListening && entry!=null && entry.RoundStartTime>=0){
+                elapsedTime=Mathf.Max(0,(float)(net.ServerTime.Time-entry.RoundStartTime));
+                float ramp=speedIncreasePerSecond>0?Mathf.Min(elapsedTime,Mathf.Max(0,(maxSpeed-initialSpeed)/speedIncreasePerSecond)):elapsedTime;
+                float distance=initialSpeed*ramp+.5f*speedIncreasePerSecond*ramp*ramp+Mathf.Max(0,elapsedTime-ramp)*maxSpeed;
+                currentSpeed=Mathf.Min(maxSpeed,initialSpeed+speedIncreasePerSecond*elapsedTime);
+                transform.position=initialPosition+scrollDirection.normalized*distance;
+                return;
+            }
 
             elapsedTime += Time.deltaTime;
 

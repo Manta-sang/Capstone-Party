@@ -14,6 +14,7 @@ public class SD_BladeSpawner : MonoBehaviour
 
     [Header("Arena (가로 X, 세로 Z)")]
     [SerializeField] private Vector2 arenaSize = new Vector2(20f, 20f);
+    public Bounds PlayableBounds => new Bounds(transform.position,new Vector3(arenaSize.x,0,arenaSize.y));
     [Tooltip("벽 오브젝트들의 부모")]
     [SerializeField] private Transform wallsRoot;
 

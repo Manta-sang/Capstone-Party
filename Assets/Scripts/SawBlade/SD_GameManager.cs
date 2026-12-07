@@ -181,6 +181,10 @@ public class SD_GameManager : NetworkBehaviour
             int character = (int)(id % (ulong)characterPrefabs.Length);
 
             GameObject instance = Instantiate(characterPrefabs[character], spawnPoints[slot].position, spawnPoints[slot].rotation);
+            Bounds floor=PartyCornerSpawn.FloorBounds(gameObject.scene,"Plane");
+            // The playable arena is the inner 30 x 20 region, not the decorative plane.
+            if(spawner!=null){var arena=spawner.PlayableBounds;floor=new Bounds(new Vector3(arena.center.x,floor.center.y,arena.center.z),new Vector3(arena.size.x,floor.size.y,arena.size.z));}
+            PartyCornerSpawn.Place(instance,PartyCornerSpawn.Corner(floor,slot,2f),floor.center);
             instance.GetComponent<NetworkObject>().SpawnAsPlayerObject(id, true);
             Debug.Log($"[SD 입장] 참가자 {id}, 캐릭터 {character}, 시작 위치 {slot + 1} 생성 완료");
         }

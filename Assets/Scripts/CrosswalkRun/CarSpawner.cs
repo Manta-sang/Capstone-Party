@@ -36,6 +36,29 @@ namespace CrosswalkRun
 
         private Coroutine spawnCoroutine;
         private AutoScrollCamera scrollCamera;
+        private System.Random sharedRandom;
+        private double nextSpawn = -1;
+        private float Range(float a,float b) => sharedRandom == null ? Random.Range(a,b) : Mathf.Lerp(a,b,(float)sharedRandom.NextDouble());
+        private int Range(int a,int b) => sharedRandom == null ? Random.Range(a,b) : sharedRandom.Next(a,b);
+
+        private void Update()
+        {
+            var net=Unity.Netcode.NetworkManager.Singleton;
+            var entry=CrosswalkNetworkEntry.Instance;
+            if(net==null || !net.IsListening || entry==null || entry.RoundStartTime<0)return;
+            if(sharedRandom==null){
+                Vector3 p=transform.position;
+                sharedRandom=new System.Random(unchecked(Mathf.RoundToInt(p.x*100)*73856093 ^ Mathf.RoundToInt(p.z*100)*19349663 ^ entry.RoundSeed));
+                nextSpawn=entry.RoundStartTime+Range(.2f,minSpawnInterval);
+            }
+            double now=net.ServerTime.Time;
+            for(int budget=0;now>=nextSpawn && budget<256;budget++){
+                double born=nextSpawn;
+                var car=SpawnCar();
+                car.GetComponent<CarObstacle>().SetSharedClock(born);
+                nextSpawn+=Range(minSpawnInterval,maxSpawnInterval)*Mathf.Max(.5f,1f/Mathf.Sqrt(GetCurrentDifficulty()));
+            }
+        }
 
         public void Configure(Vector3 direction, float baseMinSpeed, float baseMaxSpeed, float baseMinInterval, float baseMaxInterval)
         {
@@ -53,7 +76,8 @@ namespace CrosswalkRun
                 scrollCamera = FindObjectOfType<AutoScrollCamera>();
             }
 
-            StartSpawning();
+            var net=Unity.Netcode.NetworkManager.Singleton;
+            if(net==null || !net.IsListening) StartSpawning();
         }
 
         public void StartSpawning()
@@ -116,7 +140,7 @@ namespace CrosswalkRun
             // 난이도가 올라갈수록 차량 속도 상승
             float scaledMin = minSpeed * difficulty;
             float scaledMax = maxSpeed * difficulty;
-            float randomSpeed = Random.Range(scaledMin, scaledMax);
+            float randomSpeed = Range(scaledMin, scaledMax);
 
             obstacle.Initialize(randomSpeed, moveDirection, carLifeTime);
 
@@ -141,7 +165,7 @@ namespace CrosswalkRun
             // 기존 프리팹도 없으면 SpawnCar의 기본 큐브 생성 처리가 실행됩니다.
             if (validCount == 0) return carPrefab;
 
-            int selectedIndex = Random.Range(0, validCount);
+            int selectedIndex = Range(0, validCount);
             foreach (GameObject prefab in carPrefabs)
             {
                 if (prefab == null) continue;
@@ -154,6 +178,9 @@ namespace CrosswalkRun
 
         private float GetCurrentDifficulty()
         {
+            var entry=CrosswalkNetworkEntry.Instance;
+            if(sharedRandom!=null && entry!=null)
+                return scaleWithCameraDifficulty && scrollCamera!=null ? scrollCamera.DifficultyAtElapsed((float)(nextSpawn-entry.RoundStartTime)) : 1f;
             if (scaleWithCameraDifficulty && scrollCamera != null)
             {
                 return scrollCamera.DifficultyMultiplier;
@@ -183,7 +210,7 @@ namespace CrosswalkRun
                     new Color(0.9f, 0.9f, 0.9f), // White
                     new Color(0.2f, 0.2f, 0.2f)  // Dark Grey
                 };
-                renderer.material.color = carColors[Random.Range(0, carColors.Length)];
+                renderer.material.color = carColors[Range(0, carColors.Length)];
             }
 
             return cubeCar;
