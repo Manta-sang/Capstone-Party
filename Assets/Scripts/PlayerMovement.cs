@@ -54,7 +54,22 @@ public class PlayerMovement : NetworkBehaviour
         // Only the owner simulates physics. Remote transforms interpolate through NetworkTransform.
         var body = GetComponent<Rigidbody>();
         if (body == null) return;
+        // NGO has already applied the spawn Transform. The Rigidbody can still
+        // hold the prefab's old pose on a newly created remote owner.
+        // Capture the received pose before re-enabling local physics.
+        Vector3 receivedPosition = transform.position;
+        Quaternion receivedRotation = transform.rotation;
+        body.interpolation = RigidbodyInterpolation.None;
         body.isKinematic = !IsOwner;
+        body.position = receivedPosition;
+        body.rotation = receivedRotation;
+        if (IsOwner)
+        {
+            body.velocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+        transform.SetPositionAndRotation(receivedPosition, receivedRotation);
+        Physics.SyncTransforms();
         body.interpolation = IsOwner ? RigidbodyInterpolation.Interpolate : RigidbodyInterpolation.None;
         targetRotation = body.rotation;
         inputDirection = Vector3.zero;

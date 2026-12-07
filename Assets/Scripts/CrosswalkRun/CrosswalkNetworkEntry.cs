@@ -251,7 +251,14 @@ namespace CrosswalkRun
         private void RestoreControls()
         {
             foreach (var pair in pausedControls) if (pair.Key != null) pair.Key.enabled = pair.Value;
-            foreach (var pair in pausedBodies) if (pair.Key != null) pair.Key.isKinematic = pair.Value;
+            foreach (var pair in pausedBodies) if (pair.Key != null)
+            {
+                Vector3 position=pair.Key.transform.position;
+                Quaternion rotation=pair.Key.transform.rotation;
+                pair.Key.position=position;
+                pair.Key.rotation=rotation;
+                pair.Key.isKinematic=pair.Value;
+            }
             pausedControls.Clear();
             pausedBodies.Clear();
         }
